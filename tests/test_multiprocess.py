@@ -10,7 +10,7 @@ import warnings
 
 from prometheus_client import mmap_dict, values
 from prometheus_client.core import (
-    CollectorRegistry, Counter, Gauge, Histogram, Sample, Summary,
+    CollectorRegistry, Counter, Exemplar, Gauge, Histogram, Sample, Summary,
 )
 from prometheus_client.multiprocess import (
     mark_process_dead, MultiProcessCollector,
@@ -544,6 +544,129 @@ class TestMultiProcess(unittest.TestCase):
 
         self.assertEqual(1, self.registry.get_sample_value('c_total'))
 
+    def test_counter_exemplar(self):
+        c1 = Counter('c', 'help', registry=None)
+        values.ValueClass = MultiProcessValue(lambda: 456)
+        c2 = Counter('c', 'help', registry=None)
+        c1.inc(1, exemplar={'trace_id': 'one'})
+        c2.inc(2, exemplar={'trace_id': 'two'})
+        self.assertEqual({'trace_id': 'one'}, c1._value.get_exemplar().labels)
+        (metric,) = self.collector.collect()
+        (sample,) = [s for s in metric.samples if s.name == 'c_total']
+        self.assertEqual(3, sample.value)
+        self.assertEqual({'trace_id': 'two'}, sample.exemplar.labels)
+        self.assertEqual(2, sample.exemplar.value)
+
+    def test_counter_exemplar_newest_wins(self):
+        c1 = Counter('c', 'help', ['l'], registry=None)
+        values.ValueClass = MultiProcessValue(lambda: 456)
+        c2 = Counter('c', 'help', ['l'], registry=None)
+        with mock.patch('time.time', return_value=100.0):
+            c2.labels('a').inc(exemplar={'trace_id': 'older'})
+        with mock.patch('time.time', return_value=200.0):
+            c1.labels('a').inc(exemplar={'trace_id': 'newer'})
+        with mock.patch('time.time', return_value=50.0):
+            c2.labels('b').inc(exemplar={'trace_id': 'only'})
+        exemplars = {
+            s.labels['l']: s.exemplar
+            for m in self.collector.collect() for s in m.samples if s.name == 'c_total'
+        }
+        self.assertEqual(Exemplar({'trace_id': 'newer'}, 1, 200.0), exemplars['a'])
+        self.assertEqual(Exemplar({'trace_id': 'only'}, 1, 50.0), exemplars['b'])
+
+    def test_counter_without_exemplar(self):
+        c1 = Counter('c', 'help', registry=None)
+        c1.inc()
+        self.assertEqual([], glob.glob(os.path.join(self.tempdir, '*.exemplars')))
+        (metric,) = self.collector.collect()
+        self.assertIsNone(metric.samples[0].exemplar)
+
+    def test_histogram_exemplar(self):
+        h1 = Histogram('h', 'help', buckets=[1, 5], registry=None)
+        values.ValueClass = MultiProcessValue(lambda: 456)
+        h2 = Histogram('h', 'help', buckets=[1, 5], registry=None)
+        with mock.patch('time.time', return_value=10.0):
+            h1.observe(0.5, {'trace_id': 'small'})
+            h1.observe(3, {'trace_id': 'old'})
+        with mock.patch('time.time', return_value=20.0):
+            h2.observe(4, {'trace_id': 'new'})
+        h2.observe(7)
+        (metric,) = self.collector.collect()
+        exemplars = {
+            s.labels['le']: s.exemplar for s in metric.samples if s.name == 'h_bucket'}
+        self.assertEqual(Exemplar({'trace_id': 'small'}, 0.5, 10.0), exemplars['1.0'])
+        self.assertEqual(Exemplar({'trace_id': 'new'}, 4, 20.0), exemplars['5.0'])
+        self.assertIsNone(exemplars['+Inf'])
+        self.assertEqual(3, self.registry.get_sample_value('h_bucket', {'le': '5.0'}))
+        self.assertEqual(4, self.registry.get_sample_value('h_count'))
+
+    def test_exemplar_in_openmetrics_output(self):
+        c = Counter('c', 'help', registry=None)
+        c.inc(exemplar={'trace_id': 'abc'})
+        with mock.patch('time.time', return_value=1.5):
+            c.inc(exemplar={'trace_id': 'abd'})
+        output = openmetrics_generate_latest(self.registry).decode()
+        self.assertIn('c_total 2.0 # {trace_id="abd"} 1.0 1.5\n', output)
+
+    def test_exemplar_file_does_not_grow(self):
+        c = Counter('c', 'help', registry=None)
+        c.inc(exemplar={'trace_id': 'first'})
+        path = os.path.join(self.tempdir, 'counter_123.exemplars')
+        size = os.path.getsize(path)
+        used = mmap_dict._unpack_integer(open(path, 'rb').read(8), 0)[0]
+        for i in range(500):
+            c.inc(exemplar={'trace_id': 'trace-%d' % i})
+        self.assertEqual(size, os.path.getsize(path))
+        self.assertEqual(used, mmap_dict._unpack_integer(open(path, 'rb').read(8), 0)[0])
+        (metric,) = self.collector.collect()
+        self.assertEqual({'trace_id': 'trace-499'}, metric.samples[0].exemplar.labels)
+
+    def test_exemplar_with_non_ascii_labels(self):
+        labels = {'name': '\u00e9\u00e8\u4e2d\u6587' * 10, 'esc': '"\\\n'}
+        h = Histogram('h', 'help', buckets=[1], registry=None)
+        h.observe(0.5, labels)
+        (metric,) = self.collector.collect()
+        (sample,) = [s for s in metric.samples if s.name == 'h_bucket' and s.labels['le'] == '1.0']
+        self.assertEqual(labels, sample.exemplar.labels)
+
+    def test_exemplar_with_maximum_size_labels(self):
+        labels = {'a': '\x01' * 127}
+        c = Counter('c', 'help', registry=None)
+        c.inc(exemplar=labels)
+        (metric,) = self.collector.collect()
+        self.assertEqual(labels, metric.samples[0].exemplar.labels)
+
+    def test_exemplar_across_forks(self):
+        pid = 0
+        values.ValueClass = MultiProcessValue(lambda: pid)
+        c1 = Counter('c', 'help', registry=None)
+        c1.inc(exemplar={'trace_id': 'parent'})
+        pid = 1
+        self.assertIsNone(c1._value.get_exemplar())
+        c1.inc(exemplar={'trace_id': 'child'})
+        self.assertEqual(
+            ['counter_0.exemplars', 'counter_1.exemplars'],
+            sorted(f for f in os.listdir(self.tempdir) if f.endswith('.exemplars')))
+        (metric,) = self.collector.collect()
+        self.assertEqual({'trace_id': 'child'}, metric.samples[0].exemplar.labels)
+
+    def test_merge_with_exemplar_files(self):
+        c = Counter('c', 'help', registry=None)
+        c.inc(exemplar={'trace_id': 'abc'})
+        files = glob.glob(os.path.join(self.tempdir, '*'))
+        (metric,) = self.collector.merge(files)
+        self.assertEqual({'trace_id': 'abc'}, metric.samples[0].exemplar.labels)
+        (metric,) = self.collector.merge([f for f in files if f.endswith('.db')])
+        self.assertIsNone(metric.samples[0].exemplar)
+
+    def test_missing_exemplar_file_during_merge(self):
+        c = Counter('c', 'help', registry=None)
+        c.inc(exemplar={'trace_id': 'abc'})
+        files = glob.glob(os.path.join(self.tempdir, '*'))
+        files.append(os.path.join(self.tempdir, 'counter_999.exemplars'))
+        (metric,) = self.collector.merge(files)
+        self.assertEqual({'trace_id': 'abc'}, metric.samples[0].exemplar.labels)
+
     def test_remove_clear_warning(self):
         os.environ['PROMETHEUS_MULTIPROC_DIR'] = self.tempdir
         with warnings.catch_warnings(record=True) as w:
@@ -734,6 +857,80 @@ class TestMmapedDict(unittest.TestCase):
     def tearDown(self):
         self.d.close()
         os.unlink(self.tempfile)
+
+
+class TestMmapedExemplarDict(unittest.TestCase):
+    def setUp(self):
+        fd, self.tempfile = tempfile.mkstemp()
+        os.close(fd)
+        self.d = mmap_dict.MmapedExemplarDict(self.tempfile)
+
+    def tearDown(self):
+        self.d.close()
+        os.unlink(self.tempfile)
+
+    def read(self):
+        return list(mmap_dict.MmapedExemplarDict.read_all_exemplars_from_file(self.tempfile))
+
+    def test_write_and_replace(self):
+        self.d.write_exemplar('abc', {'a': 'b'}, 1.5, 100.0)
+        self.assertEqual([('abc', {'a': 'b'}, 1.5, 100.0)], self.read())
+        self.d.write_exemplar('abc', {'c': 'd'}, 2.5, 200.0)
+        self.assertEqual([('abc', {'c': 'd'}, 2.5, 200.0)], self.read())
+
+    def test_missing_timestamp(self):
+        self.d.write_exemplar('abc', {'a': 'b'}, 1.5, None)
+        self.assertEqual([('abc', {'a': 'b'}, 1.5, None)], self.read())
+
+    def test_process_restart(self):
+        self.d.write_exemplar('abc', {'a': 'b'}, 1.5, 100.0)
+        self.d.write_exemplar('def', {'c': 'd'}, 2.5, 200.0)
+        self.d.close()
+        self.d = mmap_dict.MmapedExemplarDict(self.tempfile)
+        self.d.write_exemplar('abc', {'a': 'z'}, 3.5, 300.0)
+        self.assertEqual(
+            [('abc', {'a': 'z'}, 3.5, 300.0), ('def', {'c': 'd'}, 2.5, 200.0)],
+            self.read())
+
+    def test_expansion(self):
+        count = mmap_dict._INITIAL_MMAP_SIZE // 100
+        for i in range(count):
+            self.d.write_exemplar('key-%d' % i, {'i': str(i)}, float(i), float(i))
+        self.assertEqual(count, len(self.read()))
+        self.assertEqual(('key-%d' % (count - 1), {'i': str(count - 1)}, count - 1.0, count - 1.0), self.read()[-1])
+
+    def test_too_large_labels(self):
+        with self.assertRaises(ValueError):
+            self.d.write_exemplar('abc', {'a': 'b' * mmap_dict._EXEMPLAR_LABELS_SIZE}, 1.0, 1.0)
+        self.assertEqual([], self.read())
+
+    def test_entry_being_written_is_skipped(self):
+        self.d.write_exemplar('abc', {'a': 'b'}, 1.5, 100.0)
+        self.d.write_exemplar('def', {'c': 'd'}, 2.5, 200.0)
+        pos = self.d._positions['abc']
+        self.d._m[pos:pos + 8] = mmap_dict._pack_long(3)
+        self.assertEqual([('def', {'c': 'd'}, 2.5, 200.0)], self.read())
+        # The next write completes the interrupted one.
+        self.d.write_exemplar('abc', {'a': 'z'}, 3.5, 300.0)
+        self.assertEqual(2, len(self.read()))
+
+    def test_reserved_entry_without_exemplar_is_skipped(self):
+        self.d._init_entry('abc')
+        self.assertEqual([], self.read())
+
+    def test_read_from_empty_file(self):
+        fd, empty_file = tempfile.mkstemp()
+        os.close(fd)
+        try:
+            self.assertEqual([], list(mmap_dict.MmapedExemplarDict.read_all_exemplars_from_file(empty_file)))
+        finally:
+            os.unlink(empty_file)
+
+    def test_corruption_detected(self):
+        self.d.write_exemplar('abc', {'a': 'b'}, 1.5, 100.0)
+        self.d._m[8:16] = b'somejunk'
+        with self.assertRaises(RuntimeError):
+            self.read()
 
 
 class TestUnsetEnv(unittest.TestCase):

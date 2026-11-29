@@ -6,14 +6,17 @@ import warnings
 
 from .metrics import Gauge
 from .metrics_core import Metric
-from .mmap_dict import MmapedDict
-from .samples import Sample
+from .mmap_dict import MmapedDict, MmapedExemplarDict
+from .samples import Exemplar, Sample
 from .utils import floatToGoString
 
 try:  # Python3
     FileNotFoundError
 except NameError:  # Python >= 2.5
     FileNotFoundError = IOError
+
+
+_EXEMPLAR_SUFFIX = '.exemplars'
 
 
 class MultiProcessCollector:
@@ -40,8 +43,29 @@ class MultiProcessCollector:
         But if writing the merged data back to mmap files, use
         accumulate=False to avoid compound accumulation.
         """
-        metrics = MultiProcessCollector._read_metrics(files)
-        return MultiProcessCollector._accumulate_metrics(metrics, accumulate)
+        files = list(files)
+        exemplar_files = [f for f in files if f.endswith(_EXEMPLAR_SUFFIX)]
+        db_files = [f for f in files if not f.endswith(_EXEMPLAR_SUFFIX)]
+        metrics = MultiProcessCollector._read_metrics(db_files)
+        exemplars = MultiProcessCollector._read_exemplars(exemplar_files)
+        return MultiProcessCollector._accumulate_metrics(metrics, accumulate, exemplars)
+
+    @staticmethod
+    def _read_exemplars(files):
+        """Return the newest exemplar of every sample, keyed by metric name, sample name and labels."""
+        exemplars = {}
+        for f in files:
+            try:
+                file_exemplars = list(MmapedExemplarDict.read_all_exemplars_from_file(f))
+            except FileNotFoundError:
+                continue
+            for key, exemplar_labels, value, timestamp in file_exemplars:
+                metric_name, name, labels, _ = json.loads(key)
+                sample_key = (metric_name, name, tuple(sorted(labels.items())))
+                current = exemplars.get(sample_key)
+                if current is None or (current.timestamp or 0) < (timestamp or 0):
+                    exemplars[sample_key] = Exemplar(exemplar_labels, value, timestamp)
+        return exemplars
 
     @staticmethod
     def _read_metrics(files):
@@ -86,8 +110,9 @@ class MultiProcessCollector:
         return metrics
 
     @staticmethod
-    def _accumulate_metrics(metrics, accumulate):
-        for metric in metrics.values():
+    def _accumulate_metrics(metrics, accumulate, exemplars=None):
+        exemplars = exemplars or {}
+        for metric_name, metric in metrics.items():
             samples = defaultdict(lambda: defaultdict(float))
             sample_timestamps = defaultdict(lambda: defaultdict(float))
             buckets = defaultdict(lambda: defaultdict(float))
@@ -163,11 +188,13 @@ class MultiProcessCollector:
             metric.samples = []
             for _, samples_by_labels in samples.items():
                 for (name_, labels), value in samples_by_labels.items():
-                    metric.samples.append(Sample(name_, dict(labels), value))
+                    exemplar = exemplars.get((metric_name, name_, tuple(sorted(labels))))
+                    metric.samples.append(Sample(name_, dict(labels), value, None, exemplar))
         return metrics.values()
 
     def collect(self):
         files = glob.glob(os.path.join(self._path, '*.db'))
+        files += glob.glob(os.path.join(self._path, '*' + _EXEMPLAR_SUFFIX))
         return self.merge(files, accumulate=True)
 
 
