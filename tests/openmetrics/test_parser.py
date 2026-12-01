@@ -664,6 +664,20 @@ b_total 2 1234567890
         b.add_metric([], 2, timestamp=Timestamp(1234567890, 0))
         self.assertEqual([a, b], list(families))
 
+    def test_mixed_timestamp_formats(self):
+        families = text_string_to_metric_families("""# TYPE a gauge
+# HELP a help
+a 1 1
+a 2 1.5e0
+a 3 2.5
+# EOF
+""")
+        a = GaugeMetricFamily("a", "help")
+        a.add_sample("a", {}, 1, Timestamp(1, 0))
+        a.add_sample("a", {}, 2, 1.5)
+        a.add_sample("a", {}, 3, Timestamp(2, 500000000))
+        self.assertEqual([a], list(families))
+
     def test_hash_in_label_value(self):
         families = text_string_to_metric_families("""# TYPE a counter
 # HELP a help
@@ -958,6 +972,8 @@ bar_bucket{a="c",le="+Inf"} 0.0
             ('# TYPE a gauge\na 0 1\na 0 -1\n# EOF\n'),
             ('# TYPE a gauge\na 0 1.1\na 0 1\n# EOF\n'),
             ('# TYPE a gauge\na 0 1\na 0 0\n# EOF\n'),
+            ('# TYPE a gauge\na 0 2\na 0 1.5e0\n# EOF\n'),
+            ('# TYPE a gauge\na 0 2e0\na 0 1.5\n# EOF\n'),
             ('# TYPE a gauge\na 0\na 0 0\n# EOF\n'),
             ('# TYPE a gauge\na 0 0\na 0\n# EOF\n'),
             # Clashing names.
