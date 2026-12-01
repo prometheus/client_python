@@ -3,7 +3,7 @@ from threading import Lock
 from typing import Callable, List
 import warnings
 
-from .mmap_dict import mmap_key, MmapedDict
+from .mmap_dict import mmap_key, MmapedDict, MmapedExemplarDict
 
 _multi_process_cleanups: List[Callable[[], None]] = []
 
@@ -54,6 +54,7 @@ def MultiProcessValue(process_identifier=os.getpid):
     Using a different function than the default 'os.getpid' is at your own risk.
     """
     files = {}
+    exemplar_files = {}
     values = []
     pid = {'value': process_identifier()}
     # Use a single global lock when in multi-processing mode
@@ -65,6 +66,9 @@ def MultiProcessValue(process_identifier=os.getpid):
         for f in files.values():
             f.close()
         files.clear()
+        for f in exemplar_files.values():
+            f.close()
+        exemplar_files.clear()
         values.clear()
     _multi_process_cleanups.append(cleanup)
 
@@ -99,6 +103,7 @@ def MultiProcessValue(process_identifier=os.getpid):
             self._file = files[file_prefix]
             self._key = mmap_key(metric_name, name, labelnames, labelvalues, help_text)
             self._value, self._timestamp = self._file.read_value(self._key)
+            self._exemplar = None
 
         def __check_for_pid_change(self):
             actual_pid = process_identifier()
@@ -108,6 +113,9 @@ def MultiProcessValue(process_identifier=os.getpid):
                 for f in files.values():
                     f.close()
                 files.clear()
+                for f in exemplar_files.values():
+                    f.close()
+                exemplar_files.clear()
                 for value in values:
                     value.__reset()
 
@@ -126,8 +134,19 @@ def MultiProcessValue(process_identifier=os.getpid):
                 self._file.write_value(self._key, self._value, self._timestamp)
 
         def set_exemplar(self, exemplar):
-            # TODO: Implement exemplars for multiprocess mode.
-            return
+            with lock:
+                self.__check_for_pid_change()
+                typ = self._params[0]
+                if typ not in exemplar_files:
+                    filename = os.path.join(
+                        os.environ.get('PROMETHEUS_MULTIPROC_DIR'),
+                        '{}_{}.exemplars'.format(typ, pid['value']))
+                    exemplar_files[typ] = MmapedExemplarDict(filename)
+                timestamp = exemplar.timestamp
+                exemplar_files[typ].write_exemplar(
+                    self._key, dict(exemplar.labels), exemplar.value,
+                    None if timestamp is None else float(timestamp))
+                self._exemplar = exemplar
 
         def get(self):
             with lock:
@@ -135,8 +154,9 @@ def MultiProcessValue(process_identifier=os.getpid):
                 return self._value
 
         def get_exemplar(self):
-            # TODO: Implement exemplars for multiprocess mode.
-            return None
+            with lock:
+                self.__check_for_pid_change()
+                return self._exemplar
 
         @classmethod
         def close_all_files(cls):
@@ -144,6 +164,9 @@ def MultiProcessValue(process_identifier=os.getpid):
                 for f in files.values():
                     f.close()
                 files.clear()
+                for f in exemplar_files.values():
+                    f.close()
+                exemplar_files.clear()
                 values.clear()
 
     return MmapedValue
