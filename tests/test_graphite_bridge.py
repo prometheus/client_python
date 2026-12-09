@@ -3,7 +3,7 @@ import threading
 import unittest
 
 from prometheus_client import CollectorRegistry, Gauge
-from prometheus_client.bridge.graphite import GraphiteBridge
+from prometheus_client.bridge.graphite import _RegularPush, GraphiteBridge
 
 
 def fake_timer():
@@ -102,3 +102,27 @@ class TestGraphiteBridge(unittest.TestCase):
         self.t.join()
 
         self.assertEqual(b'labels;a=c__8 1.0 1434898897\n', self.data)
+
+
+class TestRegularPush(unittest.TestCase):
+    def test_keeps_pushing_after_an_error(self):
+        pushed = threading.Event()
+        prefixes = []
+
+        class Pusher:
+            def push(self, prefix=''):
+                prefixes.append(prefix)
+                if len(prefixes) == 1:
+                    raise ValueError('collector failed')
+                pushed.set()
+                # Park the daemon thread so it stops pushing.
+                threading.Event().wait()
+
+        t = _RegularPush(Pusher(), 0.01, 'pre')
+        t.daemon = True
+        with self.assertLogs(level='ERROR') as logs:
+            t.start()
+            self.assertTrue(pushed.wait(5))
+
+        self.assertEqual(['pre', 'pre'], prefixes)
+        self.assertIn('ValueError: collector failed', logs.output[0])
