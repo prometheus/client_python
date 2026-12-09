@@ -895,6 +895,33 @@ class TestMetricFamilies(unittest.TestCase):
         self.custom_collector(UntypedMetricFamily('u', 'help', value=1, unit='unit'))
         self.assertEqual(1, self.registry.get_sample_value('u_unit', {}))
 
+    def test_namespace_subsystem(self):
+        # Same naming rules as Counter/Gauge: <namespace>_<subsystem>_<name>[_<unit>].
+        self.custom_collector(UntypedMetricFamily('u', 'help', value=1, namespace='ns', subsystem='sub'))
+        self.custom_collector(CounterMetricFamily('c_total', 'help', value=2, namespace='ns', subsystem='sub'))
+        self.custom_collector(GaugeMetricFamily('g', 'help', value=3, unit='unit', namespace='ns'))
+        self.assertEqual(1, self.registry.get_sample_value('ns_sub_u', {}))
+        self.assertEqual(2, self.registry.get_sample_value('ns_sub_c_total', {}))
+        self.assertEqual(3, self.registry.get_sample_value('ns_g_unit', {}))
+        self.assertIsNone(self.registry.get_sample_value('u', {}))
+
+    def test_namespace_subsystem_all_types(self):
+        families = [
+            SummaryMetricFamily('s', 'help', count_value=1, sum_value=2, namespace='ns', subsystem='sub'),
+            HistogramMetricFamily('h', 'help', buckets=[('1', 0), ('+Inf', 1)], sum_value=2, namespace='ns', subsystem='sub'),
+            GaugeHistogramMetricFamily('gh', 'help', buckets=[('1', 0), ('+Inf', 1)], gsum_value=2, namespace='ns', subsystem='sub'),
+            InfoMetricFamily('i', 'help', value={'a': 'b'}, namespace='ns', subsystem='sub'),
+            StateSetMetricFamily('ss', 'help', value={'x': True}, namespace='ns', subsystem='sub'),
+        ]
+        for family in families:
+            self.assertTrue(family.name.startswith('ns_sub_'), family.name)
+        self.assertEqual('ns_sub_s', families[0].name)
+        self.assertEqual(['ns_sub_s_count', 'ns_sub_s_sum'], [x.name for x in families[0].samples])
+        self.assertEqual('ns_sub_i_info', families[3].samples[0].name)
+        self.assertEqual({'a': 'b'}, families[3].samples[0].labels)
+        self.assertEqual('ns_sub_ss', families[4].samples[0].name)
+        self.assertEqual({'ns_sub_ss': 'x'}, families[4].samples[0].labels)
+
     def test_counter(self):
         self.custom_collector(CounterMetricFamily('c_total', 'help', value=1))
         self.assertEqual(1, self.registry.get_sample_value('c_total', {}))
