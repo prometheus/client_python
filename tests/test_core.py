@@ -117,6 +117,12 @@ class TestCounter(unittest.TestCase):
         counter = Counter('counter', 'help', labelnames=('label',), registry=self.registry)
         assert_not_observable(counter.inc)
 
+    def test_reset_not_observable(self):
+        """.reset() must fail if the counter is not observable."""
+
+        counter = Counter('counter', 'help', labelnames=('label',), registry=self.registry)
+        assert_not_observable(counter.reset)
+
     def test_exemplar_invalid_label_name(self):
         with LegacyValidationContextManager():
             self.assertRaises(ValueError, self.counter.inc, exemplar={':o)': 'smile'})
@@ -579,6 +585,11 @@ class TestInfo(unittest.TestCase):
         self.info.info({'a': 'b', 'c': 'd'})
         self.assertEqual(None, self.registry.get_sample_value('i_info', {}))
         self.assertEqual(1, self.registry.get_sample_value('i_info', {'a': 'b', 'c': 'd'}))
+
+    def test_info_not_observable(self):
+        """.info() must fail if the Info metric is not observable."""
+
+        assert_not_observable(self.labels.info, {'a': 'b'})
 
     def test_labels(self):
         self.assertRaises(ValueError, self.labels.labels('a').info, {'l': ''})
