@@ -105,6 +105,17 @@ def _parse_timestamp(timestamp):
             return ts
 
 
+def _timestamp_is_after(a, b):
+    """Return whether timestamp a is later than timestamp b.
+
+    _parse_timestamp returns a Timestamp for fixed-point values and a float
+    for exponent notation, so the two can be mixed within a group.
+    """
+    if isinstance(a, Timestamp) and isinstance(b, Timestamp):
+        return a > b
+    return float(a) > float(b)
+
+
 def _is_character_escaped(s, charpos):
     num_bslashes = 0
     while (charpos > num_bslashes
@@ -617,7 +628,7 @@ def text_fd_to_metric_families(fd):
                 if group is not None and g == group:
                     if (sample.timestamp is None) != (group_timestamp is None):
                         raise ValueError("Mix of timestamp presence within a group: " + line)
-                    if group_timestamp is not None and group_timestamp > sample.timestamp and typ != 'info':
+                    if group_timestamp is not None and _timestamp_is_after(group_timestamp, sample.timestamp) and typ != 'info':
                         raise ValueError("Timestamps went backwards within a group: " + line)
                 else:
                     group_timestamp_samples = set()
