@@ -63,6 +63,34 @@ cc_created 123.456
 {"utf8.cc_created"} 123.456
 """, generate_latest(self.registry, openmetrics.ALLOWUTF8))
 
+    def test_histogram_dots_escaping(self):
+        h = Histogram('request_duration.seconds', 'A histogram', buckets=[1.0], registry=self.registry)
+        h.observe(0.5)
+        # Only the metric name is escaped, so the samples keep the _bucket,
+        # _count and _sum suffixes and still belong to the histogram.
+        self.assertEqual(b"""# HELP request__duration_dot_seconds A histogram
+# TYPE request__duration_dot_seconds histogram
+request__duration_dot_seconds_bucket{le="1.0"} 1.0
+request__duration_dot_seconds_bucket{le="+Inf"} 1.0
+request__duration_dot_seconds_count 1.0
+request__duration_dot_seconds_sum 0.5
+# HELP request__duration_dot_seconds__created A histogram
+# TYPE request__duration_dot_seconds__created gauge
+request__duration_dot_seconds__created 123.456
+""", generate_latest(self.registry, openmetrics.DOTS))
+
+    def test_summary_values_escaping(self):
+        s = Summary('rpc.latency', 'A summary', registry=self.registry)
+        s.observe(0.5)
+        self.assertEqual(b"""# HELP U__rpc_2e_latency A summary
+# TYPE U__rpc_2e_latency summary
+U__rpc_2e_latency_count 1.0
+U__rpc_2e_latency_sum 0.5
+# HELP U__rpc_2e_latency__created A summary
+# TYPE U__rpc_2e_latency__created gauge
+U__rpc_2e_latency__created 123.456
+""", generate_latest(self.registry, openmetrics.VALUES))
+
     def test_counter_utf8_escaped_underscores(self):
         c = Counter('utf8.cc', 'A counter', registry=self.registry)
         c.inc()
