@@ -4,6 +4,9 @@ import json
 import os
 import warnings
 
+from ._multiprocess_archive import (
+    collect_compacted_files, compact_process_files, retry_retired_files,
+)
 from .metrics import Gauge
 from .metrics_core import Metric
 from .mmap_dict import MmapedDict
@@ -19,7 +22,7 @@ except NameError:  # Python >= 2.5
 class MultiProcessCollector:
     """Collector for files for multi-process mode."""
 
-    def __init__(self, registry, path=None):
+    def __init__(self, registry, path=None, *, compact=False):
         if path is None:
             # This deprecation warning can go away in a few releases when removing the compatibility
             if 'prometheus_multiproc_dir' in os.environ and 'PROMETHEUS_MULTIPROC_DIR' not in os.environ:
@@ -29,6 +32,7 @@ class MultiProcessCollector:
         if not path or not os.path.isdir(path):
             raise ValueError('env PROMETHEUS_MULTIPROC_DIR is not set or not a directory')
         self._path = path
+        self._compact = compact
         if registry:
             registry.register(self)
 
@@ -167,6 +171,10 @@ class MultiProcessCollector:
         return metrics.values()
 
     def collect(self):
+        if self._compact:
+            with collect_compacted_files(self._path) as files:
+                return self.merge(files, accumulate=True)
+
         files = glob.glob(os.path.join(self._path, '*.db'))
         return self.merge(files, accumulate=True)
 
@@ -174,8 +182,8 @@ class MultiProcessCollector:
 _LIVE_GAUGE_MULTIPROCESS_MODES = {m for m in Gauge._MULTIPROC_MODES if m.startswith('live')}
 
 
-def mark_process_dead(pid, path=None):
-    """Do bookkeeping for when one process dies in a multi-process setup."""
+def mark_process_dead(pid, path=None, *, compact=False):
+    """Clean up live gauges and optionally compact additive metrics after a process exits."""
     if path is None:
         path = os.environ.get('PROMETHEUS_MULTIPROC_DIR', os.environ.get('prometheus_multiproc_dir'))
     if not path:
@@ -183,3 +191,14 @@ def mark_process_dead(pid, path=None):
     for mode in _LIVE_GAUGE_MULTIPROCESS_MODES:
         for f in glob.glob(os.path.join(path, f'gauge_{mode}_{pid}.db')):
             os.remove(f)
+    if compact:
+        compact_process_files(path, pid)
+
+
+def retry_failed_compactions(path=None):
+    """Compact previously retired files and return the number merged."""
+    if path is None:
+        path = os.environ.get('PROMETHEUS_MULTIPROC_DIR', os.environ.get('prometheus_multiproc_dir'))
+    if not path or not os.path.isdir(path):
+        raise ValueError('env PROMETHEUS_MULTIPROC_DIR is not set or not a directory')
+    return retry_retired_files(path)

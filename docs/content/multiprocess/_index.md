@@ -81,7 +81,47 @@ def child_exit(server, worker):
     multiprocess.mark_process_dead(worker.pid)
 ```
 
-**4. Metrics tuning (Gauge)**:
+**4. Optional compaction of exited processes**:
+
+When workers are recycled frequently, their Counter, Histogram, and Summary files accumulate.
+On systems with POSIX file locking, both the collector and the exit hook can opt in to
+combining these files into an archive while retaining their aggregate values:
+
+```python
+# In the metrics endpoint, using a fresh registry:
+multiprocess.MultiProcessCollector(registry, compact=True)
+
+# In the process manager, after the worker has exited:
+def child_exit(server, worker):
+    multiprocess.mark_process_dead(worker.pid, compact=True)
+```
+
+Enable `compact=True` on every collector reading this directory before enabling it in
+the exit hook. Use a fresh directory when changing this setting. Compaction runs
+synchronously in the exit hook. Collection and compaction use a shared and exclusive
+file lock, respectively. If the hook is interrupted, the collector uses the last
+published archive and counts each remaining file once. Gauge handling is unchanged.
+
+When a process exits, its additive metric files are renamed to retired files before
+writing the archive. Collection includes them until the archive is published. If
+writing fails, the exit hook reports the error and the retired files remain available
+for scraping and for a later retry. The exit hook can catch and log the error so the
+process manager can continue running.
+
+Run the recovery command nightly against the same metrics directory as the
+collectors. For example, with cron on the same host and a shared directory:
+
+```cron
+0 3 * * * /path/to/venv/bin/python -m prometheus_client.multiprocess_recovery /var/run/prom
+```
+
+The schedule uses the cron daemon's time zone. The command can also use
+`PROMETHEUS_MULTIPROC_DIR` if no path is passed. It only retries files already retired
+by the exit hook, even if a new worker has reused a PID. If the filesystem prevents
+the initial rename, the original files remain visible and require a retry from the
+process manager after it verifies that the process has exited.
+
+**5. Metrics tuning (Gauge)**:
 
 When `Gauge`s are used in multiprocess applications,
 you must decide how to handle the metrics reported by each process.
@@ -105,7 +145,7 @@ IN_PROGRESS = Gauge("inprogress_requests", "help", multiprocess_mode='livesum')
 
 ## API Reference
 
-### `MultiProcessCollector(registry, path=None)`
+### `MultiProcessCollector(registry, path=None, *, compact=False)`
 
 Collector that aggregates metrics written by all processes in the multiprocess directory.
 
@@ -113,6 +153,7 @@ Collector that aggregates metrics written by all processes in the multiprocess d
 |-----------|------|---------|-------------|
 | `registry` | `CollectorRegistry` | required | Registry to register with. Pass a registry created inside the request context to avoid duplicate metrics. |
 | `path` | `Optional[str]` | `None` | Path to the directory containing the per-process metric files. Defaults to the `PROMETHEUS_MULTIPROC_DIR` environment variable. |
+| `compact` | `bool` | `False` | Read files compacted by `mark_process_dead` along with the remaining per-process files. |
 
 Raises `ValueError` if `path` is not set or does not point to an existing directory.
 
@@ -131,7 +172,7 @@ To use a custom path instead of the environment variable:
 collector = multiprocess.MultiProcessCollector(registry, path='/var/run/prom')
 ```
 
-### `mark_process_dead(pid, path=None)`
+### `mark_process_dead(pid, path=None, *, compact=False)`
 
 Removes the per-process metric files for a dead process. Call this from your process manager
 when a worker exits to prevent stale `live*` gauge values from accumulating.
@@ -140,10 +181,10 @@ when a worker exits to prevent stale `live*` gauge values from accumulating.
 |-----------|------|---------|-------------|
 | `pid` | `int` | required | PID of the process that has exited. |
 | `path` | `Optional[str]` | `None` | Path to the multiprocess directory. Defaults to the `PROMETHEUS_MULTIPROC_DIR` environment variable. |
+| `compact` | `bool` | `False` | Archive the exited process's Counter, Histogram, and Summary files. |
 
-Returns `None`. Only removes files for `live*` gauge modes (e.g. `livesum`, `liveall`); files
-for non-live modes are left in place so their last values remain visible until the directory is
-wiped on restart.
+Returns `None`. Removes files for `live*` gauge modes (e.g. `livesum`, `liveall`).
+Other gauge files remain visible until the directory is wiped on restart.
 
 ```python
 # Gunicorn config
@@ -152,3 +193,10 @@ from prometheus_client import multiprocess
 def child_exit(server, worker):
     multiprocess.mark_process_dead(worker.pid)
 ```
+
+### `retry_failed_compactions(path=None)`
+
+Retries compaction of retired metric files in the given multiprocess directory.
+Defaults to `PROMETHEUS_MULTIPROC_DIR` and returns the number of files compacted.
+If publishing fails, the exception is raised and the files remain available for
+collection and a later retry.

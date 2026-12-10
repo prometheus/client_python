@@ -24,6 +24,27 @@ def _pack_integer(data, pos, value):
     data[pos:pos + 4] = _pack_integer_func(value)
 
 
+def _pack_entry(key, value, timestamp):
+    encoded = key.encode('utf-8')
+    # Pad the key so the double fields start on an 8-byte boundary.
+    padded = encoded + (b' ' * (8 - (len(encoded) + 4) % 8))
+    return struct.pack(f'i{len(padded)}sdd'.encode(), len(encoded), padded, value, timestamp)
+
+
+def _write_all_values_to_file(filename, values):
+    # A writable mmap can receive SIGBUS when the filesystem runs out of
+    # space. Regular writes report an exception the caller can retry.
+    with open(filename, 'xb') as output:
+        output.write(b'\0' * 8)
+        for key, value, timestamp in values:
+            output.write(_pack_entry(key, value, timestamp))
+        used = output.tell()
+        output.seek(0)
+        output.write(_pack_integer_func(used))
+        output.flush()
+        os.fsync(output.fileno())
+
+
 def _read_all_values(data, used=0):
     """Yield (key, value, timestamp, pos). No locking is performed."""
 
@@ -103,10 +124,7 @@ class MmapedDict:
 
     def _init_value(self, key):
         """Initialize a value. Lock must be held by caller."""
-        encoded = key.encode('utf-8')
-        # Pad to be 8-byte aligned.
-        padded = encoded + (b' ' * (8 - (len(encoded) + 4) % 8))
-        value = struct.pack(f'i{len(padded)}sdd'.encode(), len(encoded), padded, 0.0, 0.0)
+        value = _pack_entry(key, 0.0, 0.0)
         while self._used + len(value) > self._capacity:
             self._capacity *= 2
             self._f.truncate(self._capacity)
