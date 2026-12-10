@@ -167,7 +167,7 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
                     value = floatToGoString(s.value)
                 if (escaping != ALLOWUTF8) or _is_valid_legacy_metric_name(s.name):
                     output.append('{}{} {}{}{}\n'.format(
-                        escape_metric_name(s.name, escaping),
+                        _escape_sample_name(s.name, mname, metric.type, escaping),
                         labelstr,
                         value,
                         timestamp,
@@ -209,6 +209,23 @@ def escape_metric_name(s: str, escaping: str = UNDERSCORES) -> str:
             return s
         return _escape(s, escaping, _is_legacy_metric_rune)
     return s
+
+
+# Metric types whose samples append a suffix such as _bucket to the metric name.
+_SUFFIXED_SAMPLE_TYPES = ('histogram', 'gaugehistogram', 'summary')
+
+
+def _escape_sample_name(name: str, metric_name: str, metric_type: str, escaping: str) -> str:
+    """Escapes a sample name, keeping a histogram or summary suffix as is.
+
+    Only the metric name is escaped, as in the Go client, so that under the
+    DOTS and VALUES schemes the samples still belong to the metric named in
+    # TYPE: my_metric_bucket becomes my__metric_bucket, not my__metric__bucket.
+    """
+    if (escaping != ALLOWUTF8 and metric_type in _SUFFIXED_SAMPLE_TYPES
+            and name != metric_name and name.startswith(metric_name)):
+        return escape_metric_name(metric_name, escaping) + name[len(metric_name):]
+    return escape_metric_name(name, escaping)
 
 
 def escape_label_name(s: str, escaping: str = UNDERSCORES) -> str:

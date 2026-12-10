@@ -291,7 +291,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
     Returns: UTF-8 encoded string containing the metrics in text format.
     """
 
-    def sample_line(samples):
+    def sample_line(samples, metric_name, metric_type):
         if samples.labels:
             labelstr = '{0}'.format(','.join(
                 # Label values always support UTF-8
@@ -307,7 +307,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
         if escaping != openmetrics.ALLOWUTF8 or openmetrics._is_valid_legacy_metric_name(samples.name):
             if labelstr:
                 labelstr = '{{{0}}}'.format(labelstr)
-            return f'{openmetrics.escape_metric_name(samples.name, escaping)}{labelstr} {floatToGoString(samples.value)}{timestamp}\n'
+            return f'{openmetrics._escape_sample_name(samples.name, metric_name, metric_type, escaping)}{labelstr} {floatToGoString(samples.value)}{timestamp}\n'
         maybe_comma = ''
         if labelstr:
             maybe_comma = ','
@@ -342,10 +342,10 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
                 for suffix in ['_created', '_gsum', '_gcount']:
                     if s.name == metric.name + suffix:
                         # OpenMetrics specific sample, put in a gauge at the end.
-                        om_samples.setdefault(suffix, []).append(sample_line(s))
+                        om_samples.setdefault(suffix, []).append(sample_line(s, s.name, 'gauge'))
                         break
                 else:
-                    output.append(sample_line(s))
+                    output.append(sample_line(s, metric.name, metric.type))
         except Exception as exception:
             exception.args = (exception.args or ('',)) + (metric,)
             raise
