@@ -33,6 +33,19 @@ def replace_escape_sequence(match: Match[str]) -> str:
 
 HELP_ESCAPING_RE = re.compile(r'\\[\\n]')
 ESCAPING_RE = re.compile(r'\\[\\n"]')
+_ASCII_WHITESPACE_RE = re.compile(r'\s+', re.ASCII)
+_META_FAST_RE = re.compile(
+    r'^#[ \t\n\r\f\v]+(HELP|TYPE)[ \t\n\r\f\v]+'
+    r'(?:([a-zA-Z_:][a-zA-Z0-9_:]*)|"([^"\\]+)")'
+    r'(?:[ \t\n\r\f\v]+(.*))?\Z',
+    re.DOTALL,
+)
+_TYPE_SUFFIXES = {
+    'counter': ('',),
+    'gauge': ('',),
+    'summary': ('_count', '_sum', ''),
+    'histogram': ('_count', '_sum', '_bucket'),
+}
 
 
 def _replace_help_escaping(s: str) -> str:
@@ -337,7 +350,7 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
     documentation = ''
     typ = 'untyped'
     samples: List[Sample] = []
-    allowed_names = []
+    allowed_names: Tuple[str, ...] = ()
 
     def build_metric(name: str, documentation: str, typ: str, samples: List[Sample]) -> Metric:
         # Munge counters into OpenMetrics representation
@@ -357,19 +370,31 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
     for line in fd:
         line = line.strip()
 
-        if line.startswith('#'):
-            parts = _split_quoted(line, None, 3)
-            if len(parts) < 2:
-                continue
-            candidate_name, quoted = '', False
-            if len(parts) > 2:
-                # Ignore comment tokens
-                if parts[1] != 'TYPE' and parts[1] != 'HELP':
+        if not line:
+            continue
+        if line[0] == '#':
+            m = _META_FAST_RE.match(line)
+            if m is not None:
+                directive, unq_name, q_name, rest = m.groups()
+                candidate_name = unq_name if unq_name is not None else q_name
+            else:
+                if '"' in line:
+                    parts = _split_quoted(line, None, 3)
+                else:
+                    parts = _ASCII_WHITESPACE_RE.split(line, maxsplit=3)
+                if len(parts) < 2:
                     continue
-                candidate_name, quoted = _unquote_unescape(parts[2])
-                if not quoted and not _is_valid_legacy_metric_name(candidate_name):
-                    raise ValueError
-            if parts[1] == 'HELP':
+                directive = parts[1]
+                candidate_name, quoted = '', False
+                if len(parts) > 2:
+                    # Ignore comment tokens
+                    if directive != 'TYPE' and directive != 'HELP':
+                        continue
+                    candidate_name, quoted = _unquote_unescape(parts[2])
+                    if not quoted and not _is_valid_legacy_metric_name(candidate_name):
+                        raise ValueError
+                rest = parts[3] if len(parts) == 4 else None
+            if directive == 'HELP':
                 if candidate_name != name:
                     if name != '':
                         yield build_metric(name, documentation, typ, samples)
@@ -377,13 +402,13 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
                     name = candidate_name
                     typ = 'untyped'
                     samples = []
-                    allowed_names = [candidate_name]
-                if len(parts) == 4:
-                    documentation = _replace_help_escaping(parts[3])
+                    allowed_names = (candidate_name,)
+                if rest is not None:
+                    documentation = _replace_help_escaping(rest) if '\\' in rest else rest
                 else:
                     documentation = ''
-            elif parts[1] == 'TYPE':
-                if len(parts) < 4:
+            elif directive == 'TYPE':
+                if rest is None:
                     raise ValueError
                 if candidate_name != name:
                     if name != '':
@@ -392,17 +417,12 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
                     name = candidate_name
                     documentation = ''
                     samples = []
-                typ = parts[3]
-                allowed_names = {
-                    'counter': [''],
-                    'gauge': [''],
-                    'summary': ['_count', '_sum', ''],
-                    'histogram': ['_count', '_sum', '_bucket'],
-                }.get(typ, [''])
-                allowed_names = [name + n for n in allowed_names]
-        elif line == '':
-            # Ignore blank lines
-            pass
+                typ = rest
+                suffixes = _TYPE_SUFFIXES.get(typ)
+                if suffixes is None or len(suffixes) == 1:
+                    allowed_names = (name,)
+                else:
+                    allowed_names = tuple(name + n for n in suffixes)
         else:
             sample = _parse_sample(line)
             if sample.name not in allowed_names:
@@ -413,7 +433,7 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
                 documentation = ''
                 typ = 'untyped'
                 samples = []
-                allowed_names = []
+                allowed_names = ()
                 yield build_metric(sample[0], documentation, typ, [sample])
             else:
                 samples.append(sample)

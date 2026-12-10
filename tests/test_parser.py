@@ -232,6 +232,31 @@ a  1
 """)
         self.assertEqualMetrics([CounterMetricFamily("a", "help", value=1)], list(families))
 
+    def test_metadata_preserves_help_whitespace(self):
+        text = "#\vTYPE\ta\fgauge\n# HELP  a\t  first  second\tthird\na 1"
+        self.assertEqualMetrics(
+            [GaugeMetricFamily("a", "first  second\tthird", value=1)],
+            list(text_string_to_metric_families(text)),
+        )
+
+    def test_metadata_help_with_literal_quotes_and_tabs(self):
+        text = (
+            '# TYPE m_q counter\n'
+            '# HELP m_q desc  with "literal quotes" and\ttab\n'
+            'm_q{k1="v1",k2="v2"} 42\n'
+        )
+        m = CounterMetricFamily("m_q", 'desc  with "literal quotes" and\ttab', labels=["k1", "k2"])
+        m.add_metric(["v1", "v2"], 42)
+        self.assertEqualMetrics([m], list(text_string_to_metric_families(text)))
+
+    def test_metadata_only_splits_on_ascii_whitespace(self):
+        for separator in ("\u00a0", "\x1c"):
+            with self.subTest(separator=separator):
+                text = f"# TYPE{separator}a gauge\na 1"
+                metric = Metric("a", "", "untyped")
+                metric.add_sample("a", {}, 1)
+                self.assertEqualMetrics([metric], list(text_string_to_metric_families(text)))
+
     def test_sample_fast_path_edge_boundaries(self):
         text = (
             '# TYPE edge gauge\n'
@@ -349,6 +374,14 @@ a  1
         self.assertEqual(_parse_value_and_timestamp('1\v'), (1, None))
         with self.assertRaises(ValueError):
             _parse_value_and_timestamp('1\t2 ')
+
+    def test_parser_functions_remain_generators(self):
+        import inspect
+
+        from prometheus_client.parser import text_fd_to_metric_families
+
+        self.assertTrue(inspect.isgeneratorfunction(text_string_to_metric_families))
+        self.assertTrue(inspect.isgeneratorfunction(text_fd_to_metric_families))
 
     def test_fast_labels_require_complete_input(self):
         from prometheus_client.parser import parse_labels
