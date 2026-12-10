@@ -1,7 +1,9 @@
 import io as StringIO
 import re
 import string
-from typing import Dict, Iterable, List, Match, Optional, TextIO, Tuple
+from typing import (
+    Container, Dict, Iterable, List, Match, Optional, TextIO, Tuple,
+)
 
 from .metrics_core import Metric
 from .samples import Sample
@@ -42,11 +44,11 @@ def _replace_escaping(s: str) -> str:
 
 
 def _is_character_escaped(s: str, charpos: int) -> bool:
-    num_bslashes = 0
-    while (charpos > num_bslashes
-           and s[charpos - 1 - num_bslashes] == '\\'):
-        num_bslashes += 1
-    return num_bslashes % 2 == 1
+    escaped = False
+    while charpos > 0 and s[charpos - 1] == '\\':
+        escaped = not escaped
+        charpos -= 1
+    return escaped
 
 
 def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str]:
@@ -56,24 +58,53 @@ def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str
     sub_labels = labels_string.strip()
     if openmetrics and sub_labels and sub_labels[0] == ',':
         raise ValueError("leading comma: " + labels_string)
+    if not sub_labels:
+        return labels
     try:
-        # Process one label at a time
+        if '\\' not in sub_labels:
+            fast_sub = sub_labels[:-1] if (not openmetrics and sub_labels[-1] == ',') else sub_labels
+            for part in fast_sub.split(','):
+                key, separator, value = part.partition('=')
+                if not separator:
+                    break
+                key = key.strip(' \t')
+                value = value.strip(' \t')
+                if not key or len(value) < 2 or value[0] != '"' or value[-1] != '"':
+                    break
+                val = value[1:-1]
+                if '"' in val:
+                    break
+                if key[0] == '"':
+                    if len(key) < 2 or key[-1] != '"':
+                        break
+                    label_name = key[1:-1]
+                    if '"' in label_name or label_name.startswith('__'):
+                        break
+                    _validate_labelname(label_name)
+                elif key.isascii() and key.isidentifier() and not key.startswith('__'):
+                    label_name = key
+                else:
+                    break
+                if label_name in labels:
+                    break
+                labels[label_name] = val
+            else:
+                return labels
+            labels.clear()
+
         while sub_labels:
-            # The label name is before the equal, or if there's no equal, that's the
-            # metric name.
-            
             name_term, value_term, sub_labels = _next_term(sub_labels, openmetrics)
             if not value_term:
                 if openmetrics:
                     raise ValueError("empty term in line: " + labels_string)
                 continue
-            
+
             label_name, quoted_name = _unquote_unescape(name_term)
-                
+
             if not quoted_name and not _is_valid_legacy_metric_name(label_name):
                 raise ValueError("unquoted UTF-8 metric name")
-                
-            # Check for missing quotes 
+
+            # Check for missing quotes
             if not value_term or value_term[0] != '"':
                 raise ValueError
 
@@ -82,7 +113,7 @@ def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str
             i = 1
             while i < len(value_term):
                 i = value_term.index('"', i)
-                if not _is_character_escaped(value_term[:i], i):
+                if not _is_character_escaped(value_term, i):
                     break
                 i += 1
             # The label value is between the first and last quote
@@ -137,7 +168,7 @@ def _next_term(text: str, openmetrics: bool) -> Tuple[str, str, str]:
     return labelname, term.strip(), rest.strip()
 
 
-def _next_unquoted_char(text: str, chs: Optional[str], startidx: int = 0) -> int:
+def _next_unquoted_char(text: str, chs: Optional[Container[str]], startidx: int = 0) -> int:
     """Return position of next unquoted character in tuple, or -1 if not found.
     
     It is always assumed that the first character being checked is not already
@@ -147,9 +178,19 @@ def _next_unquoted_char(text: str, chs: Optional[str], startidx: int = 0) -> int
     if chs is None:
         chs = string.whitespace
 
+    if startidx == 0 and isinstance(chs, str) and len(chs) == 1 and chs != '"':
+        first = text.find(chs)
+        if first < 0:
+            return -1
+        # With no escapes before the first delimiter, quote parity identifies its context.
+        if text.find('\\', 0, first) < 0 and text.count('"', 0, first) % 2 == 0:
+            return first
+
     for i, c in enumerate(text[startidx:]):
-        if c == '"' and not _is_character_escaped(text, startidx + i):
-            in_quotes = not in_quotes
+        if c == '"':
+            pos = startidx + i
+            if pos <= 0 or text[pos - 1] != '\\' or not _is_character_escaped(text, pos):
+                in_quotes = not in_quotes
         if not in_quotes:
             if c in chs:
                 return startidx + i

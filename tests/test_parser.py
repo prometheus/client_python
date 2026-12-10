@@ -54,6 +54,51 @@ class TestParse(unittest.TestCase):
                 else:
                     self.fail('Expected an invalid exponent to raise ValueError')
 
+    def test_label_with_quoted_comma_after_plain_pair(self):
+        from prometheus_client.parser import parse_labels
+
+        for openmetrics in (False, True):
+            labels = parse_labels('a="1","a,b"="x,y",c="v"', openmetrics)
+            self.assertEqual(list(labels.items()), [('a', '1'), ('a,b', 'x,y'), ('c', 'v')])
+
+    def test_trailing_comma_label_lists(self):
+        from prometheus_client.parser import parse_labels
+
+        for text, expected in (
+            ('a="1",', {'a': '1'}),
+            ('a="1" , ', {'a': '1'}),
+            ('a="1",,', None),
+            ('a="1", ,', {'a': '1'}),
+            (',', {}),
+            (',a="1",', {'a': '1'}),
+            ('a="x,y",', {'a': 'x,y'}),
+            ('a="1"\v,', {'a': '1'}),
+            ('a="1"\u2003,', {'a': '1'}),
+        ):
+            with self.subTest(text=text):
+                if expected is None:
+                    with self.assertRaises(ValueError) as error:
+                        parse_labels(text, False)
+                    self.assertEqual(error.exception.args, ('Invalid labels: ' + text,))
+                else:
+                    self.assertEqual(parse_labels(text, False), expected)
+                with self.assertRaises(ValueError) as error:
+                    parse_labels(text, True)
+                prefix = 'leading comma: ' if text.startswith(',') else 'Invalid labels: '
+                self.assertEqual(error.exception.args, (prefix + text,))
+
+    def test_implicit_metric_name_with_trailing_comma(self):
+        from prometheus_client.openmetrics import parser as om
+
+        text = '{"m",} 1\n'
+        metric, = text_string_to_metric_families(text)
+        self.assertEqual(metric.name, 'm')
+        self.assertEqual(metric.samples[0].labels, {})
+        self.assertEqual(metric.samples[0].value, 1)
+        with self.assertRaises(ValueError) as error:
+            list(om.text_string_to_metric_families(text + '# EOF\n'))
+        self.assertEqual(error.exception.args, ('Invalid labels: "m",',))
+
     def test_sample_passes_label_mode_as_second_argument(self):
         from unittest.mock import patch
 
@@ -262,6 +307,16 @@ a  1
             self.assertIs(context.__context__, caller)
             self.assertIsNone(sample.exception.__cause__)
 
+    def test_escape_in_middle_of_mixed_label_list(self):
+        from prometheus_client.openmetrics import parser as om
+
+        sample = r'm{site="a","région"="b\"c",status="d"} 2' + '\n'
+        for parse, text in ((text_string_to_metric_families, sample),
+                            (om.text_string_to_metric_families, sample + '# EOF\n')):
+            family, = parse(text)
+            self.assertEqual(list(family.samples[0].labels.items()),
+                             [('site', 'a'), ('région', 'b"c'), ('status', 'd')])
+
     def test_integer_conversion_uses_runtime_limit(self):
         from prometheus_client.openmetrics import parser as om_parser
 
@@ -280,6 +335,13 @@ a  1
                         self.assertIs(type(actual), type(expected))
                         self.assertEqual(actual, expected)
 
+    def test_scanner_accepts_collections_of_delimiters(self):
+        from prometheus_client.parser import _next_unquoted_char
+
+        for delimiters in ('{', ('{',), ['{'], {'{'}):
+            self.assertEqual(_next_unquoted_char('"{"a{', delimiters), 4)
+            self.assertEqual(_next_unquoted_char('a{b', delimiters, -3), -2)
+
     def test_value_and_timestamp_whitespace(self):
         from prometheus_client.parser import _parse_value_and_timestamp
 
@@ -287,6 +349,56 @@ a  1
         self.assertEqual(_parse_value_and_timestamp('1\v'), (1, None))
         with self.assertRaises(ValueError):
             _parse_value_and_timestamp('1\t2 ')
+
+    def test_fast_labels_require_complete_input(self):
+        from prometheus_client.parser import parse_labels
+
+        for openmetrics in (False, True):
+            self.assertEqual(parse_labels(' a="1", b = "2" ', openmetrics), {"a": "1", "b": "2"})
+            self.assertEqual(parse_labels('a="1","région"="2",b="3"', openmetrics),
+                             {"a": "1", "région": "2", "b": "3"})
+            for text in ('?a="1"', 'a="1" b="2"', 'a="1",?b="2"', 'a="1"tail',
+                         'a="1","région"="2","a"="3"', '"a"="1",a="2"', 'a="1",__bad="2"'):
+                with self.subTest(text=text, openmetrics=openmetrics), self.assertRaises(ValueError):
+                    parse_labels(text, openmetrics)
+        self.assertEqual(parse_labels('a="1",'), {"a": "1"})
+        with self.assertRaises(ValueError):
+            parse_labels('a="1",', openmetrics=True)
+
+    def test_escaped_quote_before_first_delimiter(self):
+        from prometheus_client.parser import _next_unquoted_char
+
+        text = 'a="x' + chr(92) + '"}y"}'
+        self.assertEqual(_next_unquoted_char(text, '}'), len(text) - 1)
+
+    def test_ordinary_and_quoted_label_tokens_share_validation(self):
+        from prometheus_client import parser, validation
+
+        legacy = validation.get_legacy_validation()
+        try:
+            for enable in (False, True):
+                if enable:
+                    validation.enable_legacy_validation()
+                else:
+                    validation.disable_legacy_validation()
+                for openmetrics in (False, True):
+                    text = 'a = "b", "a,b=c}" = "v{1}", z="last"'
+                    with self.subTest(legacy=enable, openmetrics=openmetrics):
+                        if enable:
+                            with self.assertRaisesRegex(ValueError, '^Invalid labels:'):
+                                parser.parse_labels(text, openmetrics)
+                        else:
+                            self.assertEqual(list(parser.parse_labels(text, openmetrics).items()),
+                                             [('a', 'b'), ('a,b=c}', 'v{1}'), ('z', 'last')])
+                        bad = 'a = "b", "a"="duplicate"'
+                        with self.assertRaises(ValueError) as err:
+                            parser.parse_labels(bad, openmetrics)
+                        self.assertEqual(err.exception.args, ('Invalid labels: ' + bad,))
+        finally:
+            if legacy:
+                validation.enable_legacy_validation()
+            else:
+                validation.disable_legacy_validation()
 
     def test_tabs(self):
         families = text_string_to_metric_families("""#\tTYPE\ta\tcounter
