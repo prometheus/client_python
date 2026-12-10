@@ -1,7 +1,9 @@
 import io as StringIO
 import re
 import string
-from typing import Dict, Iterable, List, Match, Optional, TextIO, Tuple
+from typing import (
+    Container, Dict, Iterable, List, Match, Optional, TextIO, Tuple,
+)
 
 from .metrics_core import Metric
 from .samples import Sample
@@ -31,6 +33,19 @@ def replace_escape_sequence(match: Match[str]) -> str:
 
 HELP_ESCAPING_RE = re.compile(r'\\[\\n]')
 ESCAPING_RE = re.compile(r'\\[\\n"]')
+_ASCII_WHITESPACE_RE = re.compile(r'\s+', re.ASCII)
+_META_FAST_RE = re.compile(
+    r'^#[ \t\n\r\f\v]+(HELP|TYPE)[ \t\n\r\f\v]+'
+    r'(?:([a-zA-Z_:][a-zA-Z0-9_:]*)|"([^"\\]+)")'
+    r'(?:[ \t\n\r\f\v]+(.*))?\Z',
+    re.DOTALL,
+)
+_TYPE_SUFFIXES = {
+    'counter': ('',),
+    'gauge': ('',),
+    'summary': ('_count', '_sum', ''),
+    'histogram': ('_count', '_sum', '_bucket'),
+}
 
 
 def _replace_help_escaping(s: str) -> str:
@@ -42,11 +57,11 @@ def _replace_escaping(s: str) -> str:
 
 
 def _is_character_escaped(s: str, charpos: int) -> bool:
-    num_bslashes = 0
-    while (charpos > num_bslashes
-           and s[charpos - 1 - num_bslashes] == '\\'):
-        num_bslashes += 1
-    return num_bslashes % 2 == 1
+    escaped = False
+    while charpos > 0 and s[charpos - 1] == '\\':
+        escaped = not escaped
+        charpos -= 1
+    return escaped
 
 
 def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str]:
@@ -56,24 +71,53 @@ def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str
     sub_labels = labels_string.strip()
     if openmetrics and sub_labels and sub_labels[0] == ',':
         raise ValueError("leading comma: " + labels_string)
+    if not sub_labels:
+        return labels
     try:
-        # Process one label at a time
+        if '\\' not in sub_labels:
+            fast_sub = sub_labels[:-1] if (not openmetrics and sub_labels[-1] == ',') else sub_labels
+            for part in fast_sub.split(','):
+                key, separator, value = part.partition('=')
+                if not separator:
+                    break
+                key = key.strip(' \t')
+                value = value.strip(' \t')
+                if not key or len(value) < 2 or value[0] != '"' or value[-1] != '"':
+                    break
+                val = value[1:-1]
+                if '"' in val:
+                    break
+                if key[0] == '"':
+                    if len(key) < 2 or key[-1] != '"':
+                        break
+                    label_name = key[1:-1]
+                    if '"' in label_name or label_name.startswith('__'):
+                        break
+                    _validate_labelname(label_name)
+                elif key.isascii() and key.isidentifier() and not key.startswith('__'):
+                    label_name = key
+                else:
+                    break
+                if label_name in labels:
+                    break
+                labels[label_name] = val
+            else:
+                return labels
+            labels.clear()
+
         while sub_labels:
-            # The label name is before the equal, or if there's no equal, that's the
-            # metric name.
-            
             name_term, value_term, sub_labels = _next_term(sub_labels, openmetrics)
             if not value_term:
                 if openmetrics:
                     raise ValueError("empty term in line: " + labels_string)
                 continue
-            
+
             label_name, quoted_name = _unquote_unescape(name_term)
-                
+
             if not quoted_name and not _is_valid_legacy_metric_name(label_name):
                 raise ValueError("unquoted UTF-8 metric name")
-                
-            # Check for missing quotes 
+
+            # Check for missing quotes
             if not value_term or value_term[0] != '"':
                 raise ValueError
 
@@ -82,7 +126,7 @@ def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str
             i = 1
             while i < len(value_term):
                 i = value_term.index('"', i)
-                if not _is_character_escaped(value_term[:i], i):
+                if not _is_character_escaped(value_term, i):
                     break
                 i += 1
             # The label value is between the first and last quote
@@ -137,7 +181,7 @@ def _next_term(text: str, openmetrics: bool) -> Tuple[str, str, str]:
     return labelname, term.strip(), rest.strip()
 
 
-def _next_unquoted_char(text: str, chs: Optional[str], startidx: int = 0) -> int:
+def _next_unquoted_char(text: str, chs: Optional[Container[str]], startidx: int = 0) -> int:
     """Return position of next unquoted character in tuple, or -1 if not found.
     
     It is always assumed that the first character being checked is not already
@@ -147,9 +191,19 @@ def _next_unquoted_char(text: str, chs: Optional[str], startidx: int = 0) -> int
     if chs is None:
         chs = string.whitespace
 
+    if startidx == 0 and isinstance(chs, str) and len(chs) == 1 and chs != '"':
+        first = text.find(chs)
+        if first < 0:
+            return -1
+        # With no escapes before the first delimiter, quote parity identifies its context.
+        if text.find('\\', 0, first) < 0 and text.count('"', 0, first) % 2 == 0:
+            return first
+
     for i, c in enumerate(text[startidx:]):
-        if c == '"' and not _is_character_escaped(text, startidx + i):
-            in_quotes = not in_quotes
+        if c == '"':
+            pos = startidx + i
+            if pos <= 0 or text[pos - 1] != '\\' or not _is_character_escaped(text, pos):
+                in_quotes = not in_quotes
         if not in_quotes:
             if c in chs:
                 return startidx + i
@@ -220,21 +274,28 @@ def _unquote_unescape(text):
 # If we have multiple values only consider the first
 def _parse_value_and_timestamp(s: str) -> Tuple[float, Optional[float]]:
     s = s.lstrip()
-    separator = " "
-    if separator not in s:
-        separator = "\t"
-    values = [value.strip() for value in s.split(separator) if value.strip()]
-    if not values:
+    if not s:
         return float(s), None
+    if ' ' not in s and '\t' not in s:
+        return _parse_value(s.rstrip()), None
+    separator = " " if " " in s else "\t"
+    values = [v for part in s.split(separator) if (v := part.strip())]
     value = _parse_value(values[0])
     timestamp = (_parse_value(values[-1]) / 1000) if len(values) > 1 else None
     return value, timestamp
 
 
 def _parse_value(value):
-    value = ''.join(value)
+    if type(value) is not str:
+        value = ''.join(value)
     if value != value.strip() or '_' in value:
         raise ValueError(f"Invalid value: {value!r}")
+    if '.' in value or 'e' in value or 'E' in value:
+        try:
+            return float(value)
+        except ValueError:
+            # Preserve the int conversion error as context if float also fails.
+            pass
     try:
         return int(value)
     except ValueError:
@@ -242,22 +303,28 @@ def _parse_value(value):
     
 
 def _parse_sample(text):
-    separator = " # "
-    # Detect the labels in the text
-    label_start = _next_unquoted_char(text, '{')
-    if label_start == -1 or separator in text[:label_start]:
-        # We don't have labels, but there could be an exemplar.
-        name_end = _next_unquoted_char(text, ' \t')
-        name = text[:name_end].strip()
-        if not _is_valid_legacy_metric_name(name):
-            raise ValueError("invalid metric name:" + text)
-        # Parse the remaining text after the name
-        remaining_text = text[name_end + 1:]
-        value, timestamp = _parse_value_and_timestamp(remaining_text)
+    label_start = text.find('{')
+    if label_start >= 0 and '"' in text[:label_start]:
+        label_start = _next_unquoted_char(text, '{')
+    if label_start == -1 or ' # ' in text[:label_start]:
+        name_end = text.find(' ')
+        name = text[:name_end]
+        if name_end == -1 or not (name.isascii() and name.replace(':', '_').isidentifier()):
+            name_end = _next_unquoted_char(text, ' \t')
+            name = text[:name_end].strip()
+            if not _is_valid_legacy_metric_name(name):
+                raise ValueError("invalid metric name:" + text)
+        value, timestamp = _parse_value_and_timestamp(text[name_end + 1:])
         return Sample(name, {}, value, timestamp)
+
     name = text[:label_start].strip()
-    label_end = _next_unquoted_char(text[label_start:], '}') + label_start
-    labels = parse_labels(text[label_start + 1:label_end], False)
+    label_end = text.find('}', label_start + 1)
+    label_str = text[label_start + 1:label_end]
+    # A closing brace inside a quoted value belongs to the general scanner.
+    if label_end == -1 or '\\' in label_str or label_str.count('"') % 2:
+        label_end = _next_unquoted_char(text[label_start:], '}') + label_start
+        label_str = text[label_start + 1:label_end]
+    labels = parse_labels(label_str, False)
     if not name:
         # Name might be in the labels
         if '__name__' not in labels:
@@ -266,9 +333,7 @@ def _parse_sample(text):
         del labels['__name__']
     elif '__name__' in labels:
         raise ValueError("metric name specified more than once")
-    # Parsing labels succeeded, continue parsing the remaining text
-    remaining_text = text[label_end + 1:]
-    value, timestamp = _parse_value_and_timestamp(remaining_text)
+    value, timestamp = _parse_value_and_timestamp(text[label_end + 1:])
     return Sample(name, labels, value, timestamp)
 
 
@@ -285,7 +350,7 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
     documentation = ''
     typ = 'untyped'
     samples: List[Sample] = []
-    allowed_names = []
+    allowed_names: Tuple[str, ...] = ()
 
     def build_metric(name: str, documentation: str, typ: str, samples: List[Sample]) -> Metric:
         # Munge counters into OpenMetrics representation
@@ -305,19 +370,31 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
     for line in fd:
         line = line.strip()
 
-        if line.startswith('#'):
-            parts = _split_quoted(line, None, 3)
-            if len(parts) < 2:
-                continue
-            candidate_name, quoted = '', False
-            if len(parts) > 2:
-                # Ignore comment tokens
-                if parts[1] != 'TYPE' and parts[1] != 'HELP':
+        if not line:
+            continue
+        if line[0] == '#':
+            m = _META_FAST_RE.match(line)
+            if m is not None:
+                directive, unq_name, q_name, rest = m.groups()
+                candidate_name = unq_name if unq_name is not None else q_name
+            else:
+                if '"' in line:
+                    parts = _split_quoted(line, None, 3)
+                else:
+                    parts = _ASCII_WHITESPACE_RE.split(line, maxsplit=3)
+                if len(parts) < 2:
                     continue
-                candidate_name, quoted = _unquote_unescape(parts[2])
-                if not quoted and not _is_valid_legacy_metric_name(candidate_name):
-                    raise ValueError
-            if parts[1] == 'HELP':
+                directive = parts[1]
+                candidate_name, quoted = '', False
+                if len(parts) > 2:
+                    # Ignore comment tokens
+                    if directive != 'TYPE' and directive != 'HELP':
+                        continue
+                    candidate_name, quoted = _unquote_unescape(parts[2])
+                    if not quoted and not _is_valid_legacy_metric_name(candidate_name):
+                        raise ValueError
+                rest = parts[3] if len(parts) == 4 else None
+            if directive == 'HELP':
                 if candidate_name != name:
                     if name != '':
                         yield build_metric(name, documentation, typ, samples)
@@ -325,13 +402,13 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
                     name = candidate_name
                     typ = 'untyped'
                     samples = []
-                    allowed_names = [candidate_name]
-                if len(parts) == 4:
-                    documentation = _replace_help_escaping(parts[3])
+                    allowed_names = (candidate_name,)
+                if rest is not None:
+                    documentation = _replace_help_escaping(rest) if '\\' in rest else rest
                 else:
                     documentation = ''
-            elif parts[1] == 'TYPE':
-                if len(parts) < 4:
+            elif directive == 'TYPE':
+                if rest is None:
                     raise ValueError
                 if candidate_name != name:
                     if name != '':
@@ -340,17 +417,12 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
                     name = candidate_name
                     documentation = ''
                     samples = []
-                typ = parts[3]
-                allowed_names = {
-                    'counter': [''],
-                    'gauge': [''],
-                    'summary': ['_count', '_sum', ''],
-                    'histogram': ['_count', '_sum', '_bucket'],
-                }.get(typ, [''])
-                allowed_names = [name + n for n in allowed_names]
-        elif line == '':
-            # Ignore blank lines
-            pass
+                typ = rest
+                suffixes = _TYPE_SUFFIXES.get(typ)
+                if suffixes is None or len(suffixes) == 1:
+                    allowed_names = (name,)
+                else:
+                    allowed_names = tuple(name + n for n in suffixes)
         else:
             sample = _parse_sample(line)
             if sample.name not in allowed_names:
@@ -361,7 +433,7 @@ def text_fd_to_metric_families(fd: TextIO) -> Iterable[Metric]:
                 documentation = ''
                 typ = 'untyped'
                 samples = []
-                allowed_names = []
+                allowed_names = ()
                 yield build_metric(sample[0], documentation, typ, [sample])
             else:
                 samples.append(sample)
