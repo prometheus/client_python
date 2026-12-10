@@ -220,21 +220,28 @@ def _unquote_unescape(text):
 # If we have multiple values only consider the first
 def _parse_value_and_timestamp(s: str) -> Tuple[float, Optional[float]]:
     s = s.lstrip()
-    separator = " "
-    if separator not in s:
-        separator = "\t"
-    values = [value.strip() for value in s.split(separator) if value.strip()]
-    if not values:
+    if not s:
         return float(s), None
+    if ' ' not in s and '\t' not in s:
+        return _parse_value(s.rstrip()), None
+    separator = " " if " " in s else "\t"
+    values = [v for part in s.split(separator) if (v := part.strip())]
     value = _parse_value(values[0])
     timestamp = (_parse_value(values[-1]) / 1000) if len(values) > 1 else None
     return value, timestamp
 
 
 def _parse_value(value):
-    value = ''.join(value)
+    if type(value) is not str:
+        value = ''.join(value)
     if value != value.strip() or '_' in value:
         raise ValueError(f"Invalid value: {value!r}")
+    if '.' in value or 'e' in value or 'E' in value:
+        try:
+            return float(value)
+        except ValueError:
+            # Preserve the int conversion error as context if float also fails.
+            pass
     try:
         return int(value)
     except ValueError:
@@ -242,22 +249,28 @@ def _parse_value(value):
     
 
 def _parse_sample(text):
-    separator = " # "
-    # Detect the labels in the text
-    label_start = _next_unquoted_char(text, '{')
-    if label_start == -1 or separator in text[:label_start]:
-        # We don't have labels, but there could be an exemplar.
-        name_end = _next_unquoted_char(text, ' \t')
-        name = text[:name_end].strip()
-        if not _is_valid_legacy_metric_name(name):
-            raise ValueError("invalid metric name:" + text)
-        # Parse the remaining text after the name
-        remaining_text = text[name_end + 1:]
-        value, timestamp = _parse_value_and_timestamp(remaining_text)
+    label_start = text.find('{')
+    if label_start >= 0 and '"' in text[:label_start]:
+        label_start = _next_unquoted_char(text, '{')
+    if label_start == -1 or ' # ' in text[:label_start]:
+        name_end = text.find(' ')
+        name = text[:name_end]
+        if name_end == -1 or not (name.isascii() and name.replace(':', '_').isidentifier()):
+            name_end = _next_unquoted_char(text, ' \t')
+            name = text[:name_end].strip()
+            if not _is_valid_legacy_metric_name(name):
+                raise ValueError("invalid metric name:" + text)
+        value, timestamp = _parse_value_and_timestamp(text[name_end + 1:])
         return Sample(name, {}, value, timestamp)
+
     name = text[:label_start].strip()
-    label_end = _next_unquoted_char(text[label_start:], '}') + label_start
-    labels = parse_labels(text[label_start + 1:label_end], False)
+    label_end = text.find('}', label_start + 1)
+    label_str = text[label_start + 1:label_end]
+    # A closing brace inside a quoted value belongs to the general scanner.
+    if label_end == -1 or '\\' in label_str or label_str.count('"') % 2:
+        label_end = _next_unquoted_char(text[label_start:], '}') + label_start
+        label_str = text[label_start + 1:label_end]
+    labels = parse_labels(label_str, False)
     if not name:
         # Name might be in the labels
         if '__name__' not in labels:
@@ -266,9 +279,7 @@ def _parse_sample(text):
         del labels['__name__']
     elif '__name__' in labels:
         raise ValueError("metric name specified more than once")
-    # Parsing labels succeeded, continue parsing the remaining text
-    remaining_text = text[label_end + 1:]
-    value, timestamp = _parse_value_and_timestamp(remaining_text)
+    value, timestamp = _parse_value_and_timestamp(text[label_end + 1:])
     return Sample(name, labels, value, timestamp)
 
 

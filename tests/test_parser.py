@@ -20,6 +20,56 @@ class TestParse(unittest.TestCase):
             for sa, sb in zip(a.samples, b.samples):
                 assert sa.name == sb.name
 
+    def test_string_parser_uses_file_parser(self):
+        from io import StringIO
+        from unittest.mock import patch
+
+        from prometheus_client import parser
+
+        for text in ('m 1', 'm 1\n'):
+            with self.subTest(text=text):
+                original = parser.text_fd_to_metric_families
+                with patch.object(parser, 'text_fd_to_metric_families', wraps=original) as reader:
+                    result = parser.text_string_to_metric_families(text)
+                    reader.assert_not_called()
+                    self.assertEqual([family.name for family in result], ['m'])
+                    (fd,), _ = reader.call_args
+                    self.assertIsInstance(fd, StringIO)
+                    self.assertEqual(fd.getvalue(), text)
+
+    def test_numeric_error_preserves_parser_frames(self):
+        from traceback import walk_tb
+
+        expected = ['text_string_to_metric_families', 'text_fd_to_metric_families',
+                    '_parse_sample', '_parse_value_and_timestamp', '_parse_value']
+        for text in ('m 1e+', 'm 1e+\n'):
+            with self.subTest(text=text):
+                try:
+                    list(text_string_to_metric_families(text))
+                except ValueError as error:
+                    frames = [frame.f_code.co_name for frame, _ in walk_tb(error.__traceback__)
+                              if frame.f_globals.get('__name__') == 'prometheus_client.parser']
+                    self.assertEqual(frames, expected)
+                    self.assertIsInstance(error.__context__, ValueError)
+                else:
+                    self.fail('Expected an invalid exponent to raise ValueError')
+
+    def test_sample_passes_label_mode_as_second_argument(self):
+        from unittest.mock import patch
+
+        from prometheus_client import parser
+
+        original = parser.parse_labels
+
+        def read_labels(text, openmetrics):
+            self.assertIs(openmetrics, False)
+            return original(text, openmetrics)
+
+        with patch.object(parser, 'parse_labels', side_effect=read_labels) as reader:
+            families = list(parser.text_string_to_metric_families('m{x="v"} 2'))
+            self.assertEqual(families[0].samples[0].labels, {'x': 'v'})
+            reader.assert_called_once_with('x="v"', False)
+
     def test_simple_counter(self):
         families = text_string_to_metric_families("""# TYPE a counter
 # HELP a help
@@ -136,6 +186,107 @@ a 1
 a  1
 """)
         self.assertEqualMetrics([CounterMetricFamily("a", "help", value=1)], list(families))
+
+    def test_sample_fast_path_edge_boundaries(self):
+        text = (
+            '# TYPE edge gauge\n'
+            '# HELP edge fast path boundaries\n'
+            'edge{a="b{c}d", b="x, y=",} 1.5\n'
+            'edge{a="1"} 7\n'
+            'edge 0\n'
+        )
+        fams = list(text_string_to_metric_families(text))
+        self.assertEqual(len(fams), 1)
+        self.assertEqual(fams[0].samples[0].labels, {"a": "b{c}d", "b": "x, y="})
+        self.assertIsInstance(fams[0].samples[0].value, float)
+        self.assertEqual(fams[0].samples[0].value, 1.5)
+        self.assertIsInstance(fams[0].samples[1].value, int)
+        self.assertEqual(fams[0].samples[1].value, 7)
+        self.assertEqual(fams[0].samples[2].labels, {})
+        self.assertEqual(fams[0].samples[2].value, 0)
+
+        for bad in (
+            'edge{__reserved="1"} 1\n',
+            'edge{a="1",a="2"} 1\n',
+            'edge{a="1",,} 1\n',
+            'edge{a="1" b="2"} 1\n',
+            'edge{a="1",?b="2"} 1\n',
+            'edge{a="1"} 1_000\n',
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    list(text_string_to_metric_families(bad))
+
+    def test_utf8_metric_names_with_braces_and_escaped_braces(self):
+        # Regression test for UTF-8 metric names containing braces or escaped
+        # braces (see PR #1182 review discussion).
+        text = (
+            '# TYPE "my{metric}" gauge\n'
+            '# HELP "my{metric}" braces inside quoted UTF-8 metric name\n'
+            '{"my{metric}", label="v{1}"} 3.5\n'
+            '# TYPE "m\\{x\\}" counter\n'
+            '{"m\\{x\\}", k="v{2}"} 2\n'
+        )
+        fams = list(text_string_to_metric_families(text))
+        self.assertEqual(len(fams), 2)
+        self.assertEqual(fams[0].name, "my{metric}")
+        self.assertEqual(fams[0].samples[0].labels, {"label": "v{1}"})
+        self.assertEqual(fams[0].samples[0].value, 3.5)
+        self.assertEqual(fams[1].name, "m\\{x\\}")
+        self.assertEqual(fams[1].samples[0].labels, {"k": "v{2}"})
+        self.assertEqual(fams[1].samples[0].value, 2)
+
+        # Braces inside the quoted name must not be read as a label set.
+        with self.assertRaises(ValueError) as error:
+            list(text_string_to_metric_families('"my{metric}" 1\n'))
+        self.assertEqual(error.exception.args, ('invalid metric name:"my{metric}" 1',))
+
+    def test_invalid_decimal_preserves_conversion_error_context(self):
+        token = "3e+"
+        with self.assertRaises(ValueError) as integer:
+            int(token)
+        with self.assertRaises(ValueError) as sample:
+            list(text_string_to_metric_families("m " + token + "\n"))
+        self.assertIs(type(sample.exception.__context__), ValueError)
+        self.assertEqual(sample.exception.__context__.args, integer.exception.args)
+
+    def test_bad_exponent_preserves_active_exception(self):
+        token = '1e+'
+        try:
+            raise LookupError('caller')
+        except LookupError as caller:
+            with self.assertRaises(ValueError) as sample:
+                list(text_string_to_metric_families('m ' + token))
+            context = sample.exception.__context__
+            self.assertIs(type(context), ValueError)
+            self.assertIs(context.__context__, caller)
+            self.assertIsNone(sample.exception.__cause__)
+
+    def test_integer_conversion_uses_runtime_limit(self):
+        from prometheus_client.openmetrics import parser as om_parser
+
+        for digits in (640, 641, 5000):
+            token = "9" * digits
+            try:
+                expected = int(token)
+            except ValueError:
+                expected = float(token)
+            for template in ('m {}', 'm{{k="v"}} {}'):
+                line = template.format(token) + "\n"
+                for families in (text_string_to_metric_families(line),
+                                 om_parser.text_string_to_metric_families(line + "# EOF\n")):
+                    with self.subTest(digits=digits, template=template):
+                        actual = list(families)[0].samples[0].value
+                        self.assertIs(type(actual), type(expected))
+                        self.assertEqual(actual, expected)
+
+    def test_value_and_timestamp_whitespace(self):
+        from prometheus_client.parser import _parse_value_and_timestamp
+
+        self.assertEqual(_parse_value_and_timestamp(' 1\t2'), (1, 0.002))
+        self.assertEqual(_parse_value_and_timestamp('1\v'), (1, None))
+        with self.assertRaises(ValueError):
+            _parse_value_and_timestamp('1\t2 ')
 
     def test_tabs(self):
         families = text_string_to_metric_families("""#\tTYPE\ta\tcounter
