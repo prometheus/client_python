@@ -1215,6 +1215,14 @@ class TestCollectorRegistry(unittest.TestCase):
         m.samples = [Sample('target_info', {'foo': 'bar'}, 1)]
         self.assertEqual([m], list(registry.restricted_registry(['target_info']).collect()))
 
+    def test_restricted_registry_collects_registered_target_info(self):
+        registry = CollectorRegistry()
+        Info('target', 'help', registry=registry).info({'foo': 'bar'})
+
+        m = Metric('target', 'help', 'info')
+        m.samples = [Sample('target_info', {'foo': 'bar'}, 1)]
+        self.assertEqual([m], list(registry.restricted_registry(['target_info']).collect()))
+
     def test_restricted_registry_does_not_call_extra(self):
         from unittest.mock import MagicMock
         registry = CollectorRegistry()
