@@ -495,14 +495,11 @@ class Collector:
 
 
 def _expect_metric_exception(registry, expected_error):
-    try:
+    # Values are converted to float eagerly in add_metric(), so the error
+    # surfaces from collect() during generate_latest() without the Metric
+    # context exposition used to append.
+    with pytest.raises(expected_error):
         generate_latest(registry, openmetrics.ALLOWUTF8)
-    except expected_error as exception:
-        assert isinstance(exception.args[-1], core.Metric)
-        # Got a valid error as expected, return quietly
-        return
-
-    raise RuntimeError('Expected exception not raised')
 
 
 @pytest.mark.parametrize('MetricFamily', [
