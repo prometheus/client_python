@@ -93,7 +93,7 @@ class UnknownMetricFamily(Metric):
         value: The value of the metric.
         """
         label_values = tuple(str(l) for l in labels)
-        self.samples.append(Sample(self.name, dict(zip(self._labelnames, label_values)), value, timestamp))
+        self.samples.append(Sample(self.name, dict(zip(self._labelnames, label_values)), float(value), timestamp))
 
 
 # For backward compatibility.
@@ -142,6 +142,11 @@ class CounterMetricFamily(Metric):
           created: Optional unix timestamp the child was created at.
         """
         label_values = tuple(str(l) for l in labels)
+        # Convert eagerly so a bad value fails here, at the call site,
+        # rather than later during exposition. Convert everything before
+        # appending so a failure doesn't leave partial samples behind.
+        value = float(value)
+        created = float(created) if created is not None else None
         self.samples.append(Sample(self.name + '_total', dict(zip(self._labelnames, label_values)), value, timestamp, exemplar))
         if created is not None:
             self.samples.append(Sample(self.name + '_created', dict(zip(self._labelnames, label_values)), created, timestamp))
@@ -177,7 +182,7 @@ class GaugeMetricFamily(Metric):
           value: A float
         """
         label_values = tuple(str(l) for l in labels)
-        self.samples.append(Sample(self.name, dict(zip(self._labelnames, label_values)), value, timestamp))
+        self.samples.append(Sample(self.name, dict(zip(self._labelnames, label_values)), float(value), timestamp))
 
 
 class SummaryMetricFamily(Metric):
@@ -221,6 +226,8 @@ class SummaryMetricFamily(Metric):
           sum_value: The sum value of the metric.
         """
         label_values = tuple(str(l) for l in labels)
+        count_value = float(count_value)
+        sum_value = float(sum_value)
         self.samples.append(Sample(self.name + '_count', dict(zip(self._labelnames, label_values)), count_value, timestamp))
         self.samples.append(Sample(self.name + '_sum', dict(zip(self._labelnames, label_values)), sum_value, timestamp))
 
@@ -266,11 +273,15 @@ class HistogramMetricFamily(Metric):
           sum_value: The sum value of the metric.
         """
         label_values = tuple(str(l) for l in labels)
+        # Convert all values before appending any samples, so a bad value
+        # fails at the call site without leaving partial samples behind.
+        converted_buckets = []
         for b in buckets:
             bucket, value = b[:2]
-            exemplar = None
-            if len(b) == 3:
-                exemplar = b[2]  # type: ignore
+            exemplar = b[2] if len(b) == 3 else None  # type: ignore
+            converted_buckets.append((bucket, float(value), exemplar))
+        sum_value = float(sum_value) if sum_value is not None else None
+        for bucket, value, exemplar in converted_buckets:
             self.samples.append(Sample(
                 self.name + '_bucket',
                 dict(list(zip(self._labelnames, label_values)) + [('le', bucket)]),
@@ -282,7 +293,7 @@ class HistogramMetricFamily(Metric):
         if float(buckets[0][0]) >= 0 and sum_value is not None:
             # +Inf is last and provides the count value.
             self.samples.append(
-                Sample(self.name + '_count', dict(zip(self._labelnames, label_values)), buckets[-1][1], timestamp))
+                Sample(self.name + '_count', dict(zip(self._labelnames, label_values)), converted_buckets[-1][1], timestamp))
             self.samples.append(
                 Sample(self.name + '_sum', dict(zip(self._labelnames, label_values)), sum_value, timestamp))
 
@@ -325,15 +336,18 @@ class GaugeHistogramMetricFamily(Metric):
           gsum_value: The sum value of the metric.
         """
         label_values = tuple(str(l) for l in labels)
-        for bucket, value in buckets:
+        converted_buckets = [(bucket, float(value)) for bucket, value in buckets]
+        # A None gsum_value is allowed here for backwards compatibility;
+        # convert eagerly when a value is provided.
+        gsum_value = float(gsum_value) if gsum_value is not None else None
+        for bucket, value in converted_buckets:
             self.samples.append(Sample(
                 self.name + '_bucket',
                 dict(list(zip(self._labelnames, label_values)) + [('le', bucket)]),
                 value, timestamp))
         # +Inf is last and provides the count value.
         self.samples.extend([
-            Sample(self.name + '_gcount', dict(zip(self._labelnames, label_values)), buckets[-1][1], timestamp),
-            # TODO: Handle None gsum_value correctly. Currently a None will fail exposition but is allowed here.
+            Sample(self.name + '_gcount', dict(zip(self._labelnames, label_values)), converted_buckets[-1][1], timestamp),
             Sample(self.name + '_gsum', dict(zip(self._labelnames, label_values)), gsum_value, timestamp),  # type: ignore
         ])
 

@@ -881,6 +881,36 @@ class TestMetricFamilies(unittest.TestCase):
 
         self.registry.register(CustomCollector())
 
+    def test_add_metric_converts_value_to_float_eagerly(self):
+        # A non-numeric value must fail at add_metric() time, not later
+        # during exposition, and must not leave partial samples behind.
+        families = [
+            (UntypedMetricFamily('u', 'help', labels=['a']),
+             lambda cmf: cmf.add_metric(['b'], None)),
+            (GaugeMetricFamily('g', 'help', labels=['a']),
+             lambda cmf: cmf.add_metric(['b'], None)),
+            (CounterMetricFamily('c', 'help', labels=['a']),
+             lambda cmf: cmf.add_metric(['b'], 1, created=None.__class__)),
+            (SummaryMetricFamily('s', 'help', labels=['a']),
+             lambda cmf: cmf.add_metric(['b'], None, 1)),
+            (HistogramMetricFamily('h', 'help', labels=['a']),
+             lambda cmf: cmf.add_metric(
+                 ['b'], buckets=[('0', 1), ('+Inf', None)], sum_value=1)),
+            (GaugeHistogramMetricFamily('gh', 'help', labels=['a']),
+             lambda cmf: cmf.add_metric(
+                 ['b'], buckets=[('0', 1), ('+Inf', 2)], gsum_value=None.__class__)),
+        ]
+        for cmf, add in families:
+            with self.assertRaises(TypeError):
+                add(cmf)
+            self.assertEqual([], cmf.samples)
+
+    def test_add_metric_stores_float_values(self):
+        cmf = GaugeMetricFamily('g', 'help', labels=['a'])
+        cmf.add_metric(['b'], 2)
+        self.assertEqual(2.0, cmf.samples[0].value)
+        self.assertIsInstance(cmf.samples[0].value, float)
+
     def test_untyped(self):
         self.custom_collector(UntypedMetricFamily('u', 'help', value=1))
         self.assertEqual(1, self.registry.get_sample_value('u', {}))
