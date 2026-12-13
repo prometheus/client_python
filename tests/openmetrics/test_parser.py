@@ -703,6 +703,23 @@ a 3 2.5
         a.add_sample("a", {}, 3, Timestamp(2, 500000000))
         self.assertEqual([a], list(families))
 
+    def test_duplicate_timestamps_mixed_formats(self):
+        families = text_string_to_metric_families("""# TYPE a gauge
+# HELP a help
+a 1 1.1e0
+a 2 1.1
+a 3 1.5
+a 4 1.5e0
+a 5 1700000000
+a 6 17e8
+# EOF
+""")
+        a = GaugeMetricFamily("a", "help")
+        a.add_sample("a", {}, 1, 1.1)
+        a.add_sample("a", {}, 3, Timestamp(1, 500000000))
+        a.add_sample("a", {}, 5, Timestamp(1700000000, 0))
+        self.assertEqual([a], list(families))
+
     def test_hash_in_label_value(self):
         families = text_string_to_metric_families("""# TYPE a counter
 # HELP a help
@@ -999,6 +1016,8 @@ bar_bucket{a="c",le="+Inf"} 0.0
             ('# TYPE a gauge\na 0 1\na 0 0\n# EOF\n'),
             ('# TYPE a gauge\na 0 2\na 0 1.5e0\n# EOF\n'),
             ('# TYPE a gauge\na 0 2e0\na 0 1.5\n# EOF\n'),
+            ('# TYPE a gauge\na 0 1700000000.000000001\na 0 17e8\n# EOF\n'),
+            ('# TYPE a gauge\na 0 17e8\na 0 1699999999.999999999\n# EOF\n'),
             ('# TYPE a gauge\na 0\na 0 0\n# EOF\n'),
             ('# TYPE a gauge\na 0 0\na 0\n# EOF\n'),
             # Clashing names.

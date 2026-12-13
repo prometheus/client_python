@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 
+from fractions import Fraction
 import io as StringIO
 import math
 import re
@@ -110,15 +111,19 @@ def _parse_timestamp(timestamp):
             return ts
 
 
-def _timestamp_is_after(a, b):
-    """Return whether timestamp a is later than timestamp b.
+def _timestamp_value(ts):
+    """Return the exact numeric value of a parsed timestamp, or None.
 
     _parse_timestamp returns a Timestamp for fixed-point values and a float
-    for exponent notation, so the two can be mixed within a group.
+    for exponent notation, so the two can be mixed within a group. Compare
+    them exactly: converting a Timestamp to float would lose nanoseconds.
     """
-    if isinstance(a, Timestamp) and isinstance(b, Timestamp):
-        return a > b
-    return float(a) > float(b)
+    if ts is None:
+        return None
+    if isinstance(ts, Timestamp):
+        return Fraction(ts.sec) + Fraction(ts.nsec, 1000000000)
+    # repr gives the shortest decimal that round-trips, e.g. 1.1 for "1.1e0".
+    return Fraction(repr(ts))
 
 
 def _is_character_escaped(s, charpos):
@@ -633,13 +638,13 @@ def text_fd_to_metric_families(fd):
                 if group is not None and g == group:
                     if (sample.timestamp is None) != (group_timestamp is None):
                         raise ValueError("Mix of timestamp presence within a group: " + line)
-                    if group_timestamp is not None and _timestamp_is_after(group_timestamp, sample.timestamp) and typ != 'info':
+                    if group_timestamp is not None and _timestamp_value(group_timestamp) > _timestamp_value(sample.timestamp) and typ != 'info':
                         raise ValueError("Timestamps went backwards within a group: " + line)
                 else:
                     group_timestamp_samples = set()
 
                 series_id = (sample.name, tuple(sorted(sample.labels.items())))
-                if sample.timestamp != group_timestamp or series_id not in group_timestamp_samples:
+                if _timestamp_value(sample.timestamp) != _timestamp_value(group_timestamp) or series_id not in group_timestamp_samples:
                     # Not a duplicate due to timestamp truncation.
                     samples.append(sample)
                 group_timestamp_samples.add(series_id)
