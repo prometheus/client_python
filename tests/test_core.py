@@ -4,6 +4,7 @@ import os
 from threading import Barrier, Event
 import time
 import unittest
+from unittest.mock import patch
 
 import pytest
 
@@ -276,9 +277,14 @@ class TestGauge(unittest.TestCase):
     def test_time_block_decorator_with_label(self):
         value = self.registry.get_sample_value
         self.assertEqual(None, value('g2', {'label1': 'foo'}))
-        with self.gauge_with_label.time() as metric:
-            metric.labels('foo')
-        self.assertLess(0, value('g2', {'label1': 'foo'}))
+        # Use a fake clock: on platforms with a coarse timer resolution
+        # (e.g. DEC Alpha) the real elapsed time of this empty block can
+        # be exactly 0, which made this test fail spuriously.
+        with patch('prometheus_client.context_managers.default_timer',
+                   side_effect=[100.0, 100.5]):
+            with self.gauge_with_label.time() as metric:
+                metric.labels('foo')
+        self.assertEqual(0.5, value('g2', {'label1': 'foo'}))
 
     def test_track_in_progress_not_observable(self):
         g = Gauge('test', 'help', labelnames=('label',), registry=self.registry)
