@@ -1,4 +1,5 @@
 import glob
+import importlib.util
 import math
 import os
 import shutil
@@ -88,6 +89,28 @@ class TestMultiProcess(unittest.TestCase):
         c1.inc(1)
         c2.inc(2)
         self.assertEqual(3, self.registry.get_sample_value('c_total'))
+
+    def test_worker_totals_preserve_series_and_addition_order(self):
+        # A rolling deployment can change the help text without changing
+        # series identity. Regrouping by the serialized key would lose the 1.
+        files = []
+        for pid, (help_text, value) in enumerate([('old', 1e16), ('new', -1e16), ('old', 1)]):
+            filename = os.path.join(self.tempdir, f'summary_{pid}.db')
+            files.append(filename)
+            db = mmap_dict.MmapedDict(filename)
+            try:
+                for suffix, amount in [('_sum', value), ('_count', 1)]:
+                    key = mmap_dict.mmap_key('s', 's' + suffix, ['path'], ['/'], help_text)
+                    db.write_value(key, amount, 0)
+            finally:
+                db.close()
+
+        metric, = self.collector.merge(files)
+        self.assertEqual(metric.documentation, 'old')
+        self.assertEqual(metric.samples, [
+            Sample('s_sum', {'path': '/'}, 1),
+            Sample('s_count', {'path': '/'}, 3),
+        ])
 
     def test_summary_adds(self):
         s1 = Summary('s', 'help', registry=None)
@@ -753,3 +776,24 @@ class TestUnsetEnv(unittest.TestCase):
 
     def tearDown(self):
         os.remove(self.tmpfl)
+
+
+if importlib.util.find_spec("pytest_benchmark") is not None:
+    def test_benchmark_merge_worker_counters(benchmark, tmp_path):
+        # Each worker exports the same series, as in a prefork web server.
+        source = tmp_path / 'counter_0.db'
+        db = mmap_dict.MmapedDict(str(source))
+        try:
+            for i in range(1000):
+                key = mmap_dict.mmap_key('requests', 'requests_total', ['route'], [str(i)], 'Requests')
+                db.write_value(key, 1, 0)
+        finally:
+            db.close()
+        files = [str(source)]
+        for pid in range(1, 16):
+            files.append(str(tmp_path / f'counter_{pid}.db'))
+            shutil.copyfile(source, files[-1])
+
+        metric, = benchmark(MultiProcessCollector.merge, files)
+        assert len(metric.samples) == 1000
+        assert all(sample.value == 16 for sample in metric.samples)
