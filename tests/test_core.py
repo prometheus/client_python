@@ -1128,6 +1128,19 @@ class TestCollectorRegistry(unittest.TestCase):
         Info('i', 'help', registry=registry)
         self.assertRaises(DuplicateTimeseries, Gauge, 'i_info', 'help', registry=registry)
 
+    def test_registration_reports_all_conflicts_without_reserving_names(self):
+        registry = CollectorRegistry()
+        Gauge('s_count', 'help', registry=registry)
+        Gauge('s_sum', 'help', registry=registry)
+
+        with self.assertRaises(DuplicateTimeseries) as error:
+            Summary('s', 'help', registry=registry)
+        self.assertEqual(error.exception.duplicates, {'s_count', 's_sum'})
+
+        # Neither of the other names should have been reserved by the failed registration.
+        Gauge('s', 'help', registry=registry)
+        Gauge('s_created', 'help', registry=registry)
+
     def test_unregister_works(self):
         registry = CollectorRegistry()
         s = Summary('s', 'help', registry=registry)
