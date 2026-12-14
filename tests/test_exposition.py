@@ -494,12 +494,16 @@ class Collector:
         return [self.metric_family]
 
 
-def _expect_metric_exception(registry, expected_error):
-    # Values are converted to float eagerly in add_metric(), so the error
-    # surfaces from collect() during generate_latest() without the Metric
-    # context exposition used to append.
-    with pytest.raises(expected_error):
+def _expect_metric_exception(registry, expected_error, metric_context=False):
+    # Values are converted to float eagerly in add_metric(), so most errors
+    # surface from collect() during generate_latest() without the Metric
+    # context exposition used to append. Errors that still surface during
+    # exposition itself carry the failing Metric, which is what lets an
+    # exporter identify the series; metric_context keeps checking for it.
+    with pytest.raises(expected_error) as excinfo:
         generate_latest(registry, openmetrics.ALLOWUTF8)
+    if metric_context:
+        assert isinstance(excinfo.value.args[-1], core.Metric)
 
 
 @pytest.mark.parametrize('MetricFamily', [
@@ -538,20 +542,22 @@ def test_summary_metric_family(registry, count_value, sum_value, error):
 @pytest.mark.parametrize('MetricFamily', [
     core.GaugeHistogramMetricFamily,
 ])
-@pytest.mark.parametrize('buckets,sum_value,error', [
-    ([('spam', 0), ('eggs', 0)], None, TypeError),
-    ([('spam', 0), ('eggs', None)], 0, TypeError),
-    ([('spam', 0), (None, 0)], 0, AttributeError),
-    ([('spam', None), ('eggs', 0)], 0, TypeError),
-    ([(None, 0), ('eggs', 0)], 0, AttributeError),
-    ([('spam', 0), ('eggs', 0)], '', ValueError),
-    ([('spam', 0), ('eggs', '')], 0, ValueError),
-    ([('spam', ''), ('eggs', 0)], 0, ValueError),
+@pytest.mark.parametrize('buckets,sum_value,error,metric_context', [
+    # A missing sum or a missing bound in either bucket position still
+    # fails during exposition, so those exceptions carry the Metric.
+    ([('spam', 0), ('eggs', 0)], None, TypeError, True),
+    ([('spam', 0), ('eggs', None)], 0, TypeError, False),
+    ([('spam', 0), (None, 0)], 0, AttributeError, True),
+    ([('spam', None), ('eggs', 0)], 0, TypeError, False),
+    ([(None, 0), ('eggs', 0)], 0, AttributeError, True),
+    ([('spam', 0), ('eggs', 0)], '', ValueError, False),
+    ([('spam', 0), ('eggs', '')], 0, ValueError, False),
+    ([('spam', ''), ('eggs', 0)], 0, ValueError, False),
 ])
-def test_histogram_metric_families(MetricFamily, registry, buckets, sum_value, error):
+def test_histogram_metric_families(MetricFamily, registry, buckets, sum_value, error, metric_context):
     metric_family = MetricFamily(MetricFamily.__name__, 'help')
     registry.register(Collector(metric_family, buckets, sum_value))
-    _expect_metric_exception(registry, error)
+    _expect_metric_exception(registry, error, metric_context)
 
 
 class TestChooseEncoder(unittest.TestCase):
