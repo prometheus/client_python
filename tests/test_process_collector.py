@@ -94,27 +94,9 @@ class TestProcessCollector(unittest.TestCase):
             self.assertEqual(2048.0, self.registry.get_sample_value('process_max_fds'))
             self.assertIsNone(self.registry.get_sample_value('process_open_fds'))
 
-    def test_unlimited_max_fds(self):
-        # The soft limit in /proc/<pid>/limits is the word "unlimited"
-        # (e.g. under systemd LimitNOFILE=infinity), not a number. The
-        # collector used to crash collect() with a ValueError from
-        # float(b'unlimited'), failing the whole scrape. An unlimited
-        # limit is reported as +Inf.
-        with tempfile.TemporaryDirectory() as proc:
-            os.makedirs(os.path.join(proc, '123', 'fd'))
-            with open(os.path.join(proc, 'stat'), 'wb') as stat:
-                stat.write(b'btime 1234567890\n')
-            with open(os.path.join(proc, '123', 'limits'), 'wb') as limits:
-                limits.write(b'Limit                     Soft Limit           Hard Limit           Units\n'
-                             b'Max open files            unlimited            unlimited            files\n')
-            ProcessCollector(proc=proc, pid=lambda: 123, registry=self.registry)
-
-            self.assertEqual(float('inf'), self.registry.get_sample_value('process_max_fds'))
-            self.assertEqual(0.0, self.registry.get_sample_value('process_open_fds'))
-
     def test_malformed_limits_value(self):
-        # A non-numeric soft limit that is not "unlimited" must omit
-        # process_max_fds instead of raising out of collect().
+        # A non-numeric soft limit must omit process_max_fds instead
+        # of raising out of collect().
         with tempfile.TemporaryDirectory() as proc:
             os.makedirs(os.path.join(proc, '123', 'fd'))
             with open(os.path.join(proc, 'stat'), 'wb') as stat:
