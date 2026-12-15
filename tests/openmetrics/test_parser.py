@@ -659,7 +659,7 @@ b_total 2 1234567890
         a.add_metric(["2"], 1, timestamp=Timestamp(0, 0))
         a.add_metric(["3"], 1, timestamp=Timestamp(1, 100000000))
         a.add_metric(["4"], 1, timestamp=Timestamp(12345678901234567890, 123456789))
-        a.add_metric(["5"], 1, timestamp=1500.0)
+        a.add_metric(["5"], 1, timestamp=Timestamp(1500, 0))
         b = CounterMetricFamily("b", "help")
         b.add_metric([], 2, timestamp=Timestamp(1234567890, 0))
         self.assertEqual([a, b], list(families))
@@ -674,11 +674,11 @@ a_total{foo="4"} 1 0 # {a="b"} 0.5 1.2345e3
 # EOF
 """)
         a = CounterMetricFamily("a", "help", labels=["foo"])
-        a.add_metric(["1"], 1, timestamp=1704067200.123)
-        a.add_metric(["2"], 1, timestamp=1123.456789)
-        a.add_metric(["3"], 1, timestamp=-1704067200.123)
+        a.add_metric(["1"], 1, timestamp=Timestamp(1704067200, 123000000))
+        a.add_metric(["2"], 1, timestamp=Timestamp(1123, 456789000))
+        a.add_metric(["3"], 1, timestamp=Timestamp(-1704067200, 123000000))
         a.add_metric(["4"], 1, timestamp=Timestamp(0, 0))
-        a.samples[-1] = a.samples[-1]._replace(exemplar=Exemplar({"a": "b"}, 0.5, 1234.5))
+        a.samples[-1] = a.samples[-1]._replace(exemplar=Exemplar({"a": "b"}, 0.5, Timestamp(1234, 500000000)))
         self.assertEqual([a], list(families))
 
     def test_invalid_timestamp_after_nanoseconds(self):
@@ -699,7 +699,7 @@ a 3 2.5
 """)
         a = GaugeMetricFamily("a", "help")
         a.add_sample("a", {}, 1, Timestamp(1, 0))
-        a.add_sample("a", {}, 2, 1.5)
+        a.add_sample("a", {}, 2, Timestamp(1, 500000000))
         a.add_sample("a", {}, 3, Timestamp(2, 500000000))
         self.assertEqual([a], list(families))
 
@@ -715,9 +715,21 @@ a 6 17e8
 # EOF
 """)
         a = GaugeMetricFamily("a", "help")
-        a.add_sample("a", {}, 1, 1.1)
+        a.add_sample("a", {}, 1, Timestamp(1, 100000000))
         a.add_sample("a", {}, 3, Timestamp(1, 500000000))
         a.add_sample("a", {}, 5, Timestamp(1700000000, 0))
+        self.assertEqual([a], list(families))
+
+    def test_exponent_timestamps_nanosecond_resolution(self):
+        families = text_string_to_metric_families("""# TYPE a gauge
+# HELP a help
+a 1 1700000000.000000001
+a 2 1.700000000000000002e+9
+# EOF
+""")
+        a = GaugeMetricFamily("a", "help")
+        a.add_sample("a", {}, 1, Timestamp(1700000000, 1))
+        a.add_sample("a", {}, 2, Timestamp(1700000000, 2))
         self.assertEqual([a], list(families))
 
     def test_hash_in_label_value(self):
