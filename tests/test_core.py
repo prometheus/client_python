@@ -60,6 +60,14 @@ class TestCounter(unittest.TestCase):
         created_after_reset = self.registry.get_sample_value('c_created')
         self.assertLess(created, created_after_reset)       
 
+    def test_reset_clears_exemplar(self):
+        self.counter.inc(2, exemplar={'trace_id': 'old'})
+        self.assertEqual({'trace_id': 'old'}, self.counter.collect()[0].samples[0].exemplar.labels)
+        self.counter.reset()
+        self.assertIsNone(self.counter.collect()[0].samples[0].exemplar)
+        self.counter.inc(exemplar={'trace_id': 'new'})
+        self.assertEqual({'trace_id': 'new'}, self.counter.collect()[0].samples[0].exemplar.labels)
+
     def test_repr(self):
         self.assertEqual(repr(self.counter), "prometheus_client.metrics.Counter(c)")
 
