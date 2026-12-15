@@ -69,6 +69,31 @@ class TestProcessCollector(unittest.TestCase):
             self.assertEqual(0.0, registry.get_sample_value('process_open_fds'))
             self.assertEqual(None, registry.get_sample_value('process_max_fds'))
 
+    def test_open_fds_without_limits(self):
+        with tempfile.TemporaryDirectory() as proc:
+            fd = os.path.join(proc, '123', 'fd')
+            os.makedirs(fd)
+            with open(os.path.join(proc, 'stat'), 'wb') as stat:
+                stat.write(b'btime 1234567890\n')
+            with open(os.path.join(fd, '0'), 'wb'):
+                pass
+            ProcessCollector(proc=proc, pid=lambda: 123, registry=self.registry)
+
+            self.assertEqual(1.0, self.registry.get_sample_value('process_open_fds'))
+            self.assertIsNone(self.registry.get_sample_value('process_max_fds'))
+
+    def test_max_fds_without_fd_directory(self):
+        with tempfile.TemporaryDirectory() as proc:
+            os.mkdir(os.path.join(proc, '123'))
+            with open(os.path.join(proc, 'stat'), 'wb') as stat:
+                stat.write(b'btime 1234567890\n')
+            with open(os.path.join(proc, '123', 'limits'), 'wb') as limits:
+                limits.write(b'Max open files            2048                 4096                 files\n')
+            ProcessCollector(proc=proc, pid=lambda: 123, registry=self.registry)
+
+            self.assertEqual(2048.0, self.registry.get_sample_value('process_max_fds'))
+            self.assertIsNone(self.registry.get_sample_value('process_open_fds'))
+
     def test_working_fake_pid(self):
         collector = ProcessCollector(proc=self.test_proc, pid=lambda: 123, registry=self.registry)
         collector._ticks = 100
