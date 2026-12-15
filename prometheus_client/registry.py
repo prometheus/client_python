@@ -46,7 +46,7 @@ class CollectorRegistry:
         """Add a collector to the registry."""
         with self._lock:
             names = self._get_names(collector)
-            duplicates = set(self._names_to_collectors).intersection(names)
+            duplicates = {name for name in names if name in self._names_to_collectors}
             if duplicates:
                 raise DuplicateTimeseries(duplicates)
             for name in names:
