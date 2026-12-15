@@ -93,13 +93,12 @@ class ProcessCollector(Collector):
                         fields = line.split()
                         if len(fields) < 4:
                             break
-                        if fields[3] == b'unlimited':
-                            value = float('inf')
-                        else:
-                            try:
-                                value = float(fields[3])
-                            except ValueError:
-                                break
+                        try:
+                            value = float(fields[3])
+                        except ValueError:
+                            # Unparseable limit value: omit the metric
+                            # rather than failing the whole scrape.
+                            break
                         max_fds = GaugeMetricFamily(self._prefix + 'max_fds',
                                                     'Maximum number of open file descriptors.',
                                                     value=value)
