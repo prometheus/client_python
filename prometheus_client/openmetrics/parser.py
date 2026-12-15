@@ -156,13 +156,17 @@ def _parse_remaining_text(text):
         # We don't have timestamp or exemplar
         return val, None, None  
 
+    timestamp, exemplar = _parse_timestamp_and_exemplar(split_text[1])
+    return val, timestamp, exemplar
+
+
+def _parse_timestamp_and_exemplar(text):
     timestamp = []
     exemplar_value = []
     exemplar_timestamp = []
     exemplar_labels = None
 
     state = 'timestamp'
-    text = split_text[1]
 
     in_quotes = False
     for i, char in enumerate(text):
@@ -237,7 +241,7 @@ def _parse_remaining_text(text):
             _parse_timestamp(exemplar_timestamp),
         )
 
-    return val, ts, exemplar
+    return ts, exemplar
 
 
 def _parse_nh_sample(text, suffixes):
@@ -298,20 +302,43 @@ def _parse_nh_sample(text, suffixes):
             # Edge case: the only "label" is the name definition.
             if not labels:
                 labels = None
-             
-        nh_value = text[nh_value_start:]
-        nat_hist_value = _parse_nh_struct(nh_value)
-        return Sample(name, labels, None, None, None, nat_hist_value)
-    # check if it's a native histogram
     else:
-        nh_value = text[nh_value_start:]
-        name_end = nh_value_start - 1
-        name = text[:name_end]
+        labels = None
+        name = text[:nh_value_start - 1]
         if name.endswith(suffixes):
             raise ValueError("the sample name of a native histogram should have no suffixes", name)
-        # Not possible for UTF-8 name here, that would have been caught as having a labelset.
-        nat_hist_value = _parse_nh_struct(nh_value)
-        return Sample(name, None, None, None, None, nat_hist_value)      
+
+    histogram = _parse_nh_struct(text[nh_value_start:nh_value_end + 1])
+    suffix = text[nh_value_end + 1:]
+    timestamp = None
+    if suffix:
+        if not suffix.startswith(' '):
+            raise ValueError("Invalid native histogram suffix: " + suffix)
+        timestamp, exemplars = _parse_nh_suffix(suffix[1:])
+        if exemplars:
+            histogram = histogram._replace(nh_exemplars=exemplars)
+    return Sample(name, labels, None, timestamp, None, histogram)
+
+
+def _parse_nh_suffix(text):
+    # Only the first exemplar can be preceded by a sample timestamp.
+    # A quoted label value can itself contain " # ".
+    start = 0
+    exemplars = []
+    timestamp = None
+    while True:
+        end = _next_unquoted_char(text, '#', start + 1)
+        if end != -1 and text[end - 1] != ' ':
+            raise ValueError("Invalid exemplar separator: " + text)
+        part = text[start:end - 1] if end != -1 else text[start:]
+        ts, exemplar = _parse_timestamp_and_exemplar(part)
+        if start == 0:
+            timestamp = ts
+        if exemplar is not None:
+            exemplars.append(exemplar)
+        if end == -1:
+            return timestamp, tuple(exemplars)
+        start = end
 
 
 def _parse_nh_struct(text):

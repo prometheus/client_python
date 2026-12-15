@@ -218,6 +218,41 @@ nativehistogram {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,pos
         hfm.add_sample("nativehistogram", None, None, None, None, NativeHistogram(24, 100, 0, 0.001, 4, (BucketSpan(0, 2), BucketSpan(1, 2)), (BucketSpan(0, 2), BucketSpan(1, 2)), (2, 1, -3, 3), (2, 1, -2, 3)))
         self.assertEqual([hfm], families)
 
+    def test_native_histogram_timestamp_and_exemplars(self):
+        exemplars = (
+            Exemplar({'trace_id': 'a # } "count:9"'}, 0.25),
+            Exemplar({'trace_id': 'b'}, 0.5, Timestamp(10, 123)),
+        )
+        histogram = NativeHistogram(2, 0.75, 0, 0.001, 0, (BucketSpan(0, 1),),
+                                    pos_deltas=(2,), nh_exemplars=exemplars)
+        metric = HistogramMetricFamily('duration', 'Latency')
+        metric.add_sample('duration', {'route': '/'}, None, Timestamp(11, 1), native_histogram=histogram)
+
+        class Collector:
+            def collect(self):
+                yield metric
+
+        registry = CollectorRegistry()
+        registry.register(Collector())
+        text = generate_latest(registry, version='2.0.0').decode()
+        self.assertEqual([metric], list(text_string_to_metric_families(text)))
+
+    def test_native_histogram_suffix(self):
+        text = '# TYPE h histogram\nh {count:1,sum:0,schema:0,zero_threshold:0.001,zero_count:1}'
+        for suffix, timestamp, exemplars in [
+            (' 42', Timestamp(42, 0), None),
+            (' # {id="x"} 0', None, (Exemplar({'id': 'x'}, 0),)),
+        ]:
+            with self.subTest(suffix=suffix):
+                family, = text_string_to_metric_families(text + suffix + '\n# EOF\n')
+                sample, = family.samples
+                self.assertEqual(timestamp, sample.timestamp)
+                self.assertEqual(exemplars, sample.native_histogram.nh_exemplars)
+
+        for suffix in [' invalid', ' # {id="x"}', ' # {} 1 #', ' # {} 1 # {} bad']:
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                list(text_string_to_metric_families(text + suffix + '\n# EOF\n'))
+
     def test_native_histogram_float_sum(self):
         families = text_string_to_metric_families("""# TYPE nativehistogram histogram
 # HELP nativehistogram Is a basic example of a native histogram
