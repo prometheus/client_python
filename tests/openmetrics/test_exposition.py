@@ -139,6 +139,28 @@ sglang:token_usage 42.0
                 f"metadata/sample name mismatch for escaping={escaping}",
             )
 
+    def test_suffixes_dots_escaping(self) -> None:
+        h = Histogram('request_duration.seconds', 'A histogram', buckets=[1.0], registry=self.registry)
+        h.observe(0.5)
+        s = Summary('rpc.latency', 'A summary', registry=self.registry)
+        s.observe(0.5)
+        # Only the metric name is escaped, so the sample names keep their
+        # suffixes and match the metric name in HELP and TYPE.
+        self.assertEqual(b"""# HELP request__duration_dot_seconds A histogram
+# TYPE request__duration_dot_seconds histogram
+request__duration_dot_seconds_bucket{le="1.0"} 1.0
+request__duration_dot_seconds_bucket{le="+Inf"} 1.0
+request__duration_dot_seconds_count 1.0
+request__duration_dot_seconds_sum 0.5
+request__duration_dot_seconds_created 123.456
+# HELP rpc_dot_latency A summary
+# TYPE rpc_dot_latency summary
+rpc_dot_latency_count 1.0
+rpc_dot_latency_sum 0.5
+rpc_dot_latency_created 123.456
+# EOF
+""", generate_latest(self.registry, DOTS))
+
     def test_counter_total(self) -> None:
         c = Counter('cc_total', 'A counter', registry=self.registry)
         c.inc()
