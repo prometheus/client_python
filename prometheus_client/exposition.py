@@ -354,7 +354,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
                         om_samples.setdefault(suffix, []).append(sample_line(s, s.name, 'gauge'))
                         break
                 else:
-                    output.append(sample_line(s, metric.name, metric.type))
+                    output.append(sample_line(s, mname, mtype))
         except Exception as exception:
             exception.args = (exception.args or ('',)) + (metric,)
             raise
