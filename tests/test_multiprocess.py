@@ -1,6 +1,7 @@
 import glob
 import math
 import os
+from pathlib import Path
 import shutil
 import struct
 import tempfile
@@ -658,6 +659,22 @@ class TestMultiProcess(unittest.TestCase):
         self.assertEqual({'trace_id': 'abc'}, metric.samples[0].exemplar.labels)
         (metric,) = self.collector.merge([f for f in files if f.endswith('.db')])
         self.assertIsNone(metric.samples[0].exemplar)
+
+    def test_merge_with_path_objects(self):
+        pid = 0
+        values.ValueClass = MultiProcessValue(lambda: pid)
+        c = Counter('c', 'help', registry=None)
+        c.inc(1)
+        pid = 1
+        c.inc(2, exemplar={'trace_id': 'abc'})
+        for accumulate in (True, False):
+            files = Path(self.tempdir).glob('*')
+            (metric,) = self.collector.merge(files, accumulate=accumulate)
+            self.assertEqual(3, metric.samples[0].value)
+            self.assertEqual({'trace_id': 'abc'}, metric.samples[0].exemplar.labels)
+            (metric,) = self.collector.merge(Path(self.tempdir).glob('*.db'), accumulate=accumulate)
+            self.assertEqual(3, metric.samples[0].value)
+            self.assertIsNone(metric.samples[0].exemplar)
 
     def test_missing_exemplar_file_during_merge(self):
         c = Counter('c', 'help', registry=None)

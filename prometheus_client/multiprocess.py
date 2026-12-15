@@ -43,7 +43,8 @@ class MultiProcessCollector:
         But if writing the merged data back to mmap files, use
         accumulate=False to avoid compound accumulation.
         """
-        files = list(files)
+        # Accept path-like objects such as the ones Path.glob() yields.
+        files = [os.fspath(f) for f in files]
         exemplar_files = [f for f in files if f.endswith(_EXEMPLAR_SUFFIX)]
         db_files = [f for f in files if not f.endswith(_EXEMPLAR_SUFFIX)]
         metrics = MultiProcessCollector._read_metrics(db_files)
