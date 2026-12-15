@@ -41,7 +41,9 @@ class _RegularPush(threading.Thread):
                 time.sleep(wait_until - now)
             try:
                 self._pusher.push(prefix=self._prefix)
-            except OSError:
+            except Exception:
+                # Keep pushing on the next interval, even if a collector
+                # raised this time.
                 logging.exception("Push failed")
 
 
