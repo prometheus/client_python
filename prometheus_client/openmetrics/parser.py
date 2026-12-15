@@ -369,7 +369,11 @@ def _compose_spans(span_matches, spans_name):
         # Compose a BucketSpan object with the start and end values 
         # and append it to the out_spans list.
         out_spans.append(BucketSpan(start, end))
-        # Convert to tuple
+    # The first offset is the index of the first bucket, which can be negative.
+    # Every later offset is the number of empty buckets since the previous span.
+    if any(span.offset < 0 for span in out_spans[1:]):
+        raise ValueError(f"Only the first span in {spans_name} can have a negative offset")
+    # Convert to tuple
     out_spans_tuple = tuple(out_spans)
     return out_spans_tuple
 
