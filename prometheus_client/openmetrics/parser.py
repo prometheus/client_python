@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 
 
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import io as StringIO
 import math
 import re
@@ -103,11 +105,23 @@ def _parse_timestamp(timestamp):
                 return Timestamp(-nsec / 1e9, nsec)
             return Timestamp(sec, nsec)
         except ValueError:
-            # Float.
-            ts = float(timestamp)
-            if math.isnan(ts) or math.isinf(ts):
+            # Exponent notation (1.5e3) and other float syntax. Parse the text
+            # exactly, so these keep nanosecond resolution like fixed-point values.
+            try:
+                value = Decimal(timestamp)
+            except InvalidOperation:
                 raise ValueError(f"Invalid timestamp: {timestamp!r}")
-            return ts
+            if not value.is_finite() or math.isinf(float(value)):
+                raise ValueError(f"Invalid timestamp: {timestamp!r}")
+            if value.adjusted() < -9:
+                # Less than a nanosecond: truncated, like extra fixed-point digits.
+                return Timestamp(0, 0)
+            exact = Fraction(value)
+            sec = int(exact)  # Truncates toward zero, like the fixed-point path.
+            nsec = int(abs(exact - sec) * 1000000000)
+            if sec == 0 and exact < 0:
+                return Timestamp(-nsec / 1e9, nsec)
+            return Timestamp(sec, nsec)
 
 
 def _is_character_escaped(s, charpos):
