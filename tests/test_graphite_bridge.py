@@ -65,6 +65,17 @@ class TestGraphiteBridge(unittest.TestCase):
 
         self.assertEqual(b'labels;a=c;b=d 1.0 1434898897\n', self.data)
 
+    def test_empty_label_values_tags(self):
+        self._use_tags()
+        labels = Gauge('labels', 'help', ['a', 'b'], registry=self.registry)
+        labels.labels('', 'd').inc()
+        labels.labels('', '').inc()
+
+        self.gb.push()
+        self.t.join()
+
+        self.assertEqual(b'labels;b=d 1.0 1434898897\nlabels 1.0 1434898897\n', self.data)
+
     def test_prefix(self):
         labels = Gauge('labels', 'help', ['a', 'b'], registry=self.registry)
         labels.labels('c', 'd').inc()

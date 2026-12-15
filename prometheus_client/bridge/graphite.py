@@ -69,7 +69,12 @@ class GraphiteBridge:
 
         for metric in self._registry.collect():
             for s in metric.samples:
-                if s.labels:
+                labels = s.labels
+                if self._tags:
+                    # Graphite rejects a tag with an empty value. An empty
+                    # label value means the label is not set, so leave it out.
+                    labels = {k: v for k, v in labels.items() if v}
+                if labels:
                     if self._tags:
                         sep = ';'
                         fmt = '{0}={1}'
@@ -79,7 +84,7 @@ class GraphiteBridge:
                     labelstr = sep + sep.join(
                         [fmt.format(
                             _sanitize(k), _sanitize(v))
-                            for k, v in sorted(s.labels.items())])
+                            for k, v in sorted(labels.items())])
                 else:
                     labelstr = ''
                 output.append(f'{prefixstr}{_sanitize(s.name)}{labelstr} {float(s.value)} {now}\n')
