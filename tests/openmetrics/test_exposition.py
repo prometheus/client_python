@@ -161,6 +161,19 @@ rpc_dot_latency_created 123.456
 # EOF
 """, generate_latest(self.registry, DOTS))
 
+    def test_counter_and_info_suffix_escaping(self) -> None:
+        Counter('api.calls', 'Calls', registry=self.registry).inc()
+        Info('app.build', 'Build', registry=self.registry).info({'version': '1'})
+        for escaping in (DOTS, VALUES):
+            with self.subTest(escaping=escaping):
+                text = generate_latest(self.registry, escaping).decode()
+                counter, info = text_string_to_metric_families(text)
+                self.assertEqual('counter', counter.type)
+                self.assertEqual([counter.name + '_total', counter.name + '_created'],
+                                 [sample.name for sample in counter.samples])
+                self.assertEqual('info', info.type)
+                self.assertEqual([info.name + '_info'], [sample.name for sample in info.samples])
+
     def test_counter_total(self) -> None:
         c = Counter('cc_total', 'A counter', registry=self.registry)
         c.inc()

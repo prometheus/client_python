@@ -212,11 +212,11 @@ def escape_metric_name(s: str, escaping: str = UNDERSCORES) -> str:
 
 
 # Metric types whose samples append a suffix such as _bucket to the metric name.
-_SUFFIXED_SAMPLE_TYPES = ('histogram', 'gaugehistogram', 'summary')
+_SUFFIXED_SAMPLE_TYPES = ('histogram', 'gaugehistogram', 'summary', 'counter', 'info')
 
 
 def _escape_sample_name(name: str, metric_name: str, metric_type: str, escaping: str) -> str:
-    """Escapes a sample name, keeping a histogram or summary suffix as is.
+    """Escapes a sample name, keeping the OpenMetrics suffix as is.
 
     Only the metric name is escaped, as in the Go client, so that under the
     DOTS and VALUES schemes the samples still belong to the metric named in

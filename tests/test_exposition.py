@@ -655,7 +655,7 @@ class TestChooseEncoder(unittest.TestCase):
         generator, content_type = choose_encoder(openmetrics.CONTENT_TYPE_LATEST + '; escaping=dots')
         assert content_type == openmetrics.CONTENT_TYPE_LATEST + '; escaping=dots'
         exp = generator(self.registry).decode('utf-8')
-        self.assertRegex(exp, r'.*\ndotted_dot_counter__total 1.0\n.*')
+        self.assertRegex(exp, r'.*\ndotted_dot_counter_total 1.0\n.*')
         self.assert_is_openmetrics(exp)
 
     def test_prom_latest(self):
