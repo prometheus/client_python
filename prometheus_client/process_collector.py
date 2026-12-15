@@ -49,7 +49,10 @@ class ProcessCollector(Collector):
         with open(os.path.join(self._proc, 'stat'), 'rb') as stat:
             for line in stat:
                 if line.startswith(b'btime '):
-                    return float(line.split()[1])
+                    try:
+                        return float(line.split()[1])
+                    except (IndexError, ValueError):
+                        return 0
 
     def collect(self) -> Iterable[Metric]:
         if not self._btime:
@@ -76,7 +79,10 @@ class ProcessCollector(Collector):
                                       'Total user and system CPU time spent in seconds.',
                                       value=utime + stime)
             result.extend([vmem, rss, start_time, cpu])
-        except OSError:
+        except (OSError, ValueError, IndexError):
+            # The process may exit between opening and reading its stat
+            # file, leaving truncated contents that cannot be parsed.
+            # Omit these metrics rather than failing the whole scrape.
             pass
 
         max_fds: Optional[GaugeMetricFamily] = None
@@ -84,9 +90,19 @@ class ProcessCollector(Collector):
             with open(os.path.join(pid, 'limits'), 'rb') as limits:
                 for line in limits:
                     if line.startswith(b'Max open file'):
+                        fields = line.split()
+                        if len(fields) < 4:
+                            break
+                        if fields[3] == b'unlimited':
+                            value = float('inf')
+                        else:
+                            try:
+                                value = float(fields[3])
+                            except ValueError:
+                                break
                         max_fds = GaugeMetricFamily(self._prefix + 'max_fds',
                                                     'Maximum number of open file descriptors.',
-                                                    value=float(line.split()[3]))
+                                                    value=value)
                         break
         except OSError:
             pass
