@@ -18,7 +18,11 @@ class Metric:
     and SummaryMetricFamily instead.
     """
 
-    def __init__(self, name: str, documentation: str, typ: str, unit: str = ''):
+    def __init__(self, name: str, documentation: str, typ: str, unit: str = '', namespace: str = '', subsystem: str = ''):
+        if subsystem:
+            name = subsystem + '_' + name
+        if namespace:
+            name = namespace + '_' + name
         if unit and not name.endswith("_" + unit):
             name += "_" + unit
         _validate_metric_name(name)
@@ -76,8 +80,10 @@ class UnknownMetricFamily(Metric):
                  value: Optional[float] = None,
                  labels: Optional[Sequence[str]] = None,
                  unit: str = '',
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'unknown', unit)
+        Metric.__init__(self, name, documentation, 'unknown', unit, namespace=namespace, subsystem=subsystem)
         if labels is not None and value is not None:
             raise ValueError('Can only specify at most one of value and labels.')
         if labels is None:
@@ -114,11 +120,13 @@ class CounterMetricFamily(Metric):
                  created: Optional[float] = None,
                  unit: str = '',
                  exemplar: Optional[Exemplar] = None,
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
         # Glue code for pre-OpenMetrics metrics.
         if name.endswith('_total'):
             name = name[:-6]
-        Metric.__init__(self, name, documentation, 'counter', unit)
+        Metric.__init__(self, name, documentation, 'counter', unit, namespace=namespace, subsystem=subsystem)
         if labels is not None and value is not None:
             raise ValueError('Can only specify at most one of value and labels.')
         if labels is None:
@@ -159,8 +167,10 @@ class GaugeMetricFamily(Metric):
                  value: Optional[float] = None,
                  labels: Optional[Sequence[str]] = None,
                  unit: str = '',
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'gauge', unit)
+        Metric.__init__(self, name, documentation, 'gauge', unit, namespace=namespace, subsystem=subsystem)
         if labels is not None and value is not None:
             raise ValueError('Can only specify at most one of value and labels.')
         if labels is None:
@@ -193,8 +203,10 @@ class SummaryMetricFamily(Metric):
                  sum_value: Optional[float] = None,
                  labels: Optional[Sequence[str]] = None,
                  unit: str = '',
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'summary', unit)
+        Metric.__init__(self, name, documentation, 'summary', unit, namespace=namespace, subsystem=subsystem)
         if (sum_value is None) != (count_value is None):
             raise ValueError('count_value and sum_value must be provided together.')
         if labels is not None and count_value is not None:
@@ -238,8 +250,10 @@ class HistogramMetricFamily(Metric):
                  sum_value: Optional[float] = None,
                  labels: Optional[Sequence[str]] = None,
                  unit: str = '',
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'histogram', unit)
+        Metric.__init__(self, name, documentation, 'histogram', unit, namespace=namespace, subsystem=subsystem)
         if sum_value is not None and buckets is None:
             raise ValueError('sum value cannot be provided without buckets.')
         if labels is not None and buckets is not None:
@@ -300,8 +314,10 @@ class GaugeHistogramMetricFamily(Metric):
                  gsum_value: Optional[float] = None,
                  labels: Optional[Sequence[str]] = None,
                  unit: str = '',
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'gaugehistogram', unit)
+        Metric.__init__(self, name, documentation, 'gaugehistogram', unit, namespace=namespace, subsystem=subsystem)
         if labels is not None and buckets is not None:
             raise ValueError('Can only specify at most one of buckets and labels.')
         if labels is None:
@@ -349,8 +365,10 @@ class InfoMetricFamily(Metric):
                  documentation: str,
                  value: Optional[Mapping[str, object]] = None,
                  labels: Optional[Sequence[str]] = None,
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'info')
+        Metric.__init__(self, name, documentation, 'info', namespace=namespace, subsystem=subsystem)
         if labels is not None and value is not None:
             raise ValueError('Can only specify at most one of value and labels.')
         if labels is None:
@@ -390,8 +408,10 @@ class StateSetMetricFamily(Metric):
                  documentation: str,
                  value: Optional[Mapping[Any, bool]] = None,
                  labels: Optional[Sequence[str]] = None,
+                 namespace: str = '',
+                 subsystem: str = '',
                  ):
-        Metric.__init__(self, name, documentation, 'stateset')
+        Metric.__init__(self, name, documentation, 'stateset', namespace=namespace, subsystem=subsystem)
         if labels is not None and value is not None:
             raise ValueError('Can only specify at most one of value and labels.')
         if labels is None:
