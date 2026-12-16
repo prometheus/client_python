@@ -3,7 +3,7 @@ requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "prometheus_client"
+name = "prometheus-client"
 version = "0.27.0"
 description = "Python client for the Prometheus monitoring system."
 readme = "README.md"
