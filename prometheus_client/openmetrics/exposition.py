@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+from functools import lru_cache
 from io import StringIO
 from sys import maxunicode
 from typing import Callable
@@ -106,8 +107,7 @@ def _generate_latest_1_0(registry, escaping, version):
                     items = sorted(s.labels.items())
                     # Label values always support UTF-8
                     labelstr += ','.join(
-                        ['{}="{}"'.format(
-                            escape_label_name(k, escaping), _escape(v, ALLOWUTF8, _is_legacy_labelname_rune))
+                        [f'{escape_label_name(k, escaping)}="{_escape(v, ALLOWUTF8, _is_legacy_labelname_rune)}"'
                             for k, v in items])
                 if labelstr:
                     labelstr = "{" + labelstr + "}"
@@ -176,13 +176,8 @@ def _generate_latest_1_0(registry, escaping, version):
                 elif s.value is not None:
                     value = floatToGoString(s.value)
                 if (escaping != ALLOWUTF8) or _is_valid_legacy_metric_name(s.name):
-                    output.append('{}{} {}{}{}\n'.format(
-                        _escape_sample_name(s.name, mname, metric.type, escaping),
-                        labelstr,
-                        value,
-                        timestamp,
-                        exemplarstr
-                    ))
+                    sample_name = _escape_sample_name(s.name, mname, metric.type, escaping)
+                    output.append(f'{sample_name}{labelstr} {value}{timestamp}{exemplarstr}\n')
                 else:
                     output.append('{} {}{}{}\n'.format(
                         labelstr,
@@ -291,6 +286,7 @@ def _format_stateset_2_0(metric, family_name, escaping):
     raise NotImplementedError('OpenMetrics 2.0 does not support stateset metrics yet')
 
 
+@lru_cache(maxsize=1024)
 def escape_metric_name(s: str, escaping: str = UNDERSCORES) -> str:
     """Escapes the metric name and puts it in quotes iff the name does not
     conform to the legacy Prometheus character set.
@@ -331,6 +327,7 @@ def _escape_sample_name(name: str, metric_name: str, metric_type: str, escaping:
     return escape_metric_name(name, escaping)
 
 
+@lru_cache(maxsize=1024)
 def escape_label_name(s: str, escaping: str = UNDERSCORES) -> str:
     """Escapes the label name and puts it in quotes iff the name does not
     conform to the legacy Prometheus character set.
