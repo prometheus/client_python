@@ -441,6 +441,18 @@ a_info{a="2",foo="bar"} 1 0
         imf.add_sample("a_info", {"a": "2", "foo": "bar"}, 1, Timestamp(0, 0))
         self.assertEqual([imf], list(families))
 
+    def test_info_mixed_timestamp_presence(self):
+        families = text_string_to_metric_families("""# TYPE a info
+# HELP a help
+a_info{a="1",foo="bar"} 1
+a_info{a="2",foo="bar"} 1 0
+# EOF
+""")
+        imf = InfoMetricFamily("a", "help")
+        imf.add_sample("a_info", {"a": "1", "foo": "bar"}, 1)
+        imf.add_sample("a_info", {"a": "2", "foo": "bar"}, 1, Timestamp(0, 0))
+        self.assertEqual([imf], list(families))
+
     def test_simple_stateset(self):
         families = text_string_to_metric_families("""# TYPE a stateset
 # HELP a help
@@ -998,6 +1010,9 @@ bar_bucket{a="c",le="+Inf"} 0.0
             ('# TYPE a gauge\na 0 1\na 0 0\n# EOF\n'),
             ('# TYPE a gauge\na 0\na 0 0\n# EOF\n'),
             ('# TYPE a gauge\na 0 0\na 0\n# EOF\n'),
+            ('# TYPE a info\na_info{a="1"} 1\na_info{a="2"} 1\na_info{a="1"} 1\n# EOF\n'),
+            ('# TYPE a info\na_info{a="1"} 1 2\na_info{a="1"} 1 1\n# EOF\n'),
+            ('# TYPE a info\na_info{a="1"} 1\na_info{a="1"} 1 1\n# EOF\n'),
             # Clashing names.
             ('# TYPE a counter\n# TYPE a counter\n# EOF\n'),
             ('# TYPE a info\n# TYPE a counter\n# EOF\n'),
