@@ -393,9 +393,6 @@ def _compose_deltas(deltas, deltas_name):
         
 
 def _group_for_sample(sample, name, typ):
-    if typ == 'info':
-        # We can't distinguish between groups for info metrics.
-        return {}
     if typ == 'summary' and sample.name == name:
         d = sample.labels.copy()
         del d['quantile']
@@ -626,7 +623,7 @@ def text_fd_to_metric_families(fd):
                 if group is not None and g == group:
                     if (sample.timestamp is None) != (group_timestamp is None):
                         raise ValueError("Mix of timestamp presence within a group: " + line)
-                    if group_timestamp is not None and group_timestamp > sample.timestamp and typ != 'info':
+                    if group_timestamp is not None and group_timestamp > sample.timestamp:
                         raise ValueError("Timestamps went backwards within a group: " + line)
                 else:
                     group_timestamp_samples = set()
