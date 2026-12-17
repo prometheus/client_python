@@ -9,6 +9,15 @@ METRIC_TYPES = (
 )
 
 
+def _label_values(labelnames: Sequence[str], labels: Sequence[object]) -> Tuple[str, ...]:
+    label_values = tuple(str(l) for l in labels)
+    if len(label_values) != len(labelnames):
+        raise ValueError(
+            'Incorrect label count (expected %d, got %d)'
+            % (len(labelnames), len(label_values)))
+    return label_values
+
+
 class Metric:
     """A single metric family and its samples.
 
@@ -92,7 +101,7 @@ class UnknownMetricFamily(Metric):
         labels: A list of label values
         value: The value of the metric.
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         self.samples.append(Sample(self.name, dict(zip(self._labelnames, label_values)), value, timestamp))
 
 
@@ -141,7 +150,7 @@ class CounterMetricFamily(Metric):
           value: The value of the metric
           created: Optional unix timestamp the child was created at.
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         self.samples.append(Sample(self.name + '_total', dict(zip(self._labelnames, label_values)), value, timestamp, exemplar))
         if created is not None:
             self.samples.append(Sample(self.name + '_created', dict(zip(self._labelnames, label_values)), created, timestamp))
@@ -176,7 +185,7 @@ class GaugeMetricFamily(Metric):
           labels: A list of label values
           value: A float
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         self.samples.append(Sample(self.name, dict(zip(self._labelnames, label_values)), value, timestamp))
 
 
@@ -220,7 +229,7 @@ class SummaryMetricFamily(Metric):
           count_value: The count value of the metric.
           sum_value: The sum value of the metric.
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         self.samples.append(Sample(self.name + '_count', dict(zip(self._labelnames, label_values)), count_value, timestamp))
         self.samples.append(Sample(self.name + '_sum', dict(zip(self._labelnames, label_values)), sum_value, timestamp))
 
@@ -265,7 +274,7 @@ class HistogramMetricFamily(Metric):
               The buckets must be sorted, and +Inf present.
           sum_value: The sum value of the metric.
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         for b in buckets:
             bucket, value = b[:2]
             exemplar = None
@@ -324,7 +333,7 @@ class GaugeHistogramMetricFamily(Metric):
               The buckets must be sorted, and +Inf present.
           gsum_value: The sum value of the metric.
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         for bucket, value in buckets:
             self.samples.append(Sample(
                 self.name + '_bucket',
@@ -370,7 +379,7 @@ class InfoMetricFamily(Metric):
           labels: A list of label values
           value: A dict of labels
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         self.samples.append(Sample(
             self.name + '_info',
             dict(dict(zip(self._labelnames, label_values)), **{k: str(v) for k, v in value.items()}),
@@ -411,7 +420,7 @@ class StateSetMetricFamily(Metric):
           labels: A list of label values
           value: A dict of string state names to booleans
         """
-        label_values = tuple(str(l) for l in labels)
+        label_values = _label_values(self._labelnames, labels)
         for state, enabled in sorted((str(s), e) for s, e in value.items()):
             v = (1 if enabled else 0)
             self.samples.append(Sample(
