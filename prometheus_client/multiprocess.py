@@ -83,7 +83,7 @@ class MultiProcessCollector:
                     metrics[metric_name] = metric
 
                 if typ == 'gauge':
-                    pid = parts[2][:-3]
+                    pid = '_'.join(parts[2:])[:-len('.db')]
                     metric._multiprocess_mode = parts[1]
                     metric.add_sample(name, labels_key + (('pid', pid),), value, timestamp)
                 else:

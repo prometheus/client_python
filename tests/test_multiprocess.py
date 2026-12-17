@@ -156,6 +156,16 @@ class TestMultiProcess(unittest.TestCase):
         self.assertEqual(1, self.registry.get_sample_value('g', {'pid': '123'}))
         self.assertEqual(2, self.registry.get_sample_value('g', {'pid': '456'}))
 
+    def test_gauge_all_pid_with_underscore(self):
+        values.ValueClass = MultiProcessValue(lambda: 'web_1')
+        g1 = Gauge('g', 'help', registry=None)
+        values.ValueClass = MultiProcessValue(lambda: 'web_2')
+        g2 = Gauge('g', 'help', registry=None)
+        g1.set(1)
+        g2.set(2)
+        self.assertEqual(1, self.registry.get_sample_value('g', {'pid': 'web_1'}))
+        self.assertEqual(2, self.registry.get_sample_value('g', {'pid': 'web_2'}))
+
     def test_gauge_liveall(self):
         g1 = Gauge('g', 'help', registry=None, multiprocess_mode='liveall')
         values.ValueClass = MultiProcessValue(lambda: 456)
