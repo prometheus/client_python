@@ -349,9 +349,10 @@ class Counter(MetricWrapperBase):
         self._raise_if_not_observable()
         if amount < 0:
             raise ValueError('Counters can only be incremented by non-negative amounts.')
-        self._value.inc(amount)
         if exemplar:
             _validate_exemplar(exemplar)
+        self._value.inc(amount)
+        if exemplar:
             self._value.set_exemplar(Exemplar(exemplar, amount, time.time()))
 
     def reset(self) -> None:
@@ -690,12 +691,13 @@ class Histogram(MetricWrapperBase):
         NaN observations are counted in the +Inf bucket and make the sum NaN.
         """
         self._raise_if_not_observable()
+        if exemplar:
+            _validate_exemplar(exemplar)
         self._sum.inc(amount)
         for i, bound in enumerate(self._upper_bounds):
             if amount <= bound:
                 self._buckets[i].inc(1)
                 if exemplar:
-                    _validate_exemplar(exemplar)
                     self._buckets[i].set_exemplar(Exemplar(exemplar, amount, time.time()))
                 break
         else:
