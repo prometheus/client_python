@@ -591,15 +591,31 @@ class TestInfo(unittest.TestCase):
         self.assertEqual(1, self.registry.get_sample_value('il_info', {'l': 'a', 'foo': 'bar'}))
 
     def test_non_string_keys_and_values(self):
-        self.info.info({'version': '1.2.3'})
-        for val in ({'version': 1}, {'temperature': 49.0}, {1: 'x'}, {'tags': ['a', 'b']}):
+        cases = (
+            ({'version': 1}, {'version': '1'}),
+            ({'temperature': 49.0}, {'temperature': '49.0'}),
+            ({1: 'x'}, {'1': 'x'}),
+            ({'tags': ['a', 'b']}, {'tags': "['a', 'b']"}),
+        )
+        for val, expected in cases:
             with self.subTest(val=val):
-                self.assertRaises(ValueError, self.info.info, val)
-                self.assertRaises(ValueError, self.labels.labels('a').info, val)
-        # The rejected calls keep the previous value and the registry stays scrapeable.
-        self.assertEqual(1, self.registry.get_sample_value('i_info', {'version': '1.2.3'}))
-        self.assertIn(b'i_info{version="1.2.3"} 1.0', generate_latest(self.registry))
-        self.assertIn(b'i_info{version="1.2.3"} 1.0', openmetrics_generate_latest(self.registry))
+                self.info.info(val)
+                self.labels.labels('a').info(val)
+                self.assertEqual(1, self.registry.get_sample_value('i_info', expected))
+                self.assertEqual(1, self.registry.get_sample_value('il_info', dict(expected, l='a')))
+                # The registry stays scrapeable in both formats.
+                generate_latest(self.registry)
+                openmetrics_generate_latest(self.registry)
+        self.info.info({'version': 1})
+        self.assertIn(b'i_info{version="1"} 1.0', generate_latest(self.registry))
+        self.assertIn(b'i_info{version="1"} 1.0', openmetrics_generate_latest(self.registry))
+
+    def test_overlap_checked_after_str(self):
+        class Key:
+            def __str__(self):
+                return 'l'
+
+        self.assertRaisesRegex(ValueError, 'Overlapping', self.labels.labels('a').info, {Key(): 'x'})
 
 
 class TestEnum(unittest.TestCase):

@@ -744,16 +744,14 @@ class Info(MetricWrapperBase):
 
     def info(self, val: Dict[str, str]) -> None:
         """Set info metric."""
+        if any(i is None for i in val.values()):
+            raise ValueError('Label value cannot be None')
+        val = {str(k): str(v) for k, v in val.items()}
         if self._labelname_set.intersection(val.keys()):
             raise ValueError('Overlapping labels for Info metric, metric: {} child: {}'.format(
                 self._labelnames, val))
-        if any(i is None for i in val.values()):
-            raise ValueError('Label value cannot be None')
-        for k, v in val.items():
-            if not isinstance(k, str) or not isinstance(v, str):
-                raise ValueError(f'Info keys and values must be strings, got {k!r}: {v!r}')
         with self._lock:
-            self._value = dict(val)
+            self._value = val
 
     def _child_samples(self) -> Iterable[Sample]:
         with self._lock:
