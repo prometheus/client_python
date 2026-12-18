@@ -940,6 +940,13 @@ class TestWsgiTLS(unittest.TestCase):
         "expectedDots": "label__with____",
         "expectedValue": "U__label_20_with_20__100_",
     },
+    {
+        "name": "metric name with a trailing newline",
+        "input": "name\n",
+        "expectedUnderscores": "name_",
+        "expectedDots": "name__",
+        "expectedValue": "U__name_a_",
+    },
 ])
 def test_escape_metric_name(scenario):
     input = scenario["input"]
@@ -1011,6 +1018,13 @@ def test_escape_metric_name(scenario):
         "expectedDots": "label__with____",
         "expectedValue": "U__label_20_with_20__100_",
     },
+    {
+        "name": "label name with a trailing newline",
+        "input": "name\n",
+        "expectedUnderscores": "name_",
+        "expectedDots": "name__",
+        "expectedValue": "U__name_a_",
+    },
 ])
 def test_escape_label_name(scenario):
     input = scenario["input"]
@@ -1064,3 +1078,14 @@ def test_tls_startup_failure_closes_listener(failure, tmp_path, monkeypatch):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_generate_latest_escapes_names_with_a_trailing_newline():
+    registry = CollectorRegistry()
+    Gauge('name\n', 'help', ['label\n'], registry=registry).labels('v').set(1)
+
+    assert generate_latest(registry) == (
+        b'# HELP name_ help\n'
+        b'# TYPE name_ gauge\n'
+        b'name_{label_="v"} 1.0\n'
+    )

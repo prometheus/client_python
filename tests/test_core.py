@@ -845,10 +845,12 @@ class TestMetricWrapper(unittest.TestCase):
         with LegacyValidationContextManager():
             self.assertRaises(ValueError, Counter, '', 'help')
             self.assertRaises(ValueError, Counter, '^', 'help')
+            self.assertRaises(ValueError, Counter, 'c\n', 'help')
             self.assertRaises(ValueError, Counter, '', 'help', namespace='&')
             self.assertRaises(ValueError, Counter, '', 'help', subsystem='(')
             self.assertRaises(ValueError, Counter, 'c_total', '', labelnames=['^'])
             self.assertRaises(ValueError, Counter, 'c_total', '', labelnames=['a:b'])
+            self.assertRaises(ValueError, Counter, 'c_total', '', labelnames=['l\n'])
             self.assertRaises(ValueError, Counter, 'c_total', '', labelnames=['__reserved'])
             self.assertRaises(ValueError, Summary, 'c_total', '', labelnames=['quantile'])
 
@@ -857,6 +859,7 @@ class TestMetricWrapper(unittest.TestCase):
         self.assertRaises(ValueError, Counter, '', 'help', namespace='&')
         self.assertRaises(ValueError, Counter, '', 'help', subsystem='(')
         self.assertRaises(ValueError, Counter, 'c_total', '', labelnames=['__reserved'])
+        self.assertRaises(ValueError, Counter, 'c_total', '', labelnames=['__\nreserved'])
         with self.assertRaisesRegex(ValueError, 'Reserved label metric name: quantile'):
             Summary('c_total', '', labelnames=['quantile'])
 

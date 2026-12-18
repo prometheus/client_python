@@ -2,9 +2,11 @@ from collections import Counter
 import os
 import re
 
-METRIC_NAME_RE = re.compile(r'^[a-zA-Z_:][a-zA-Z0-9_:]*$')
-METRIC_LABEL_NAME_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*$')
-RESERVED_METRIC_LABEL_NAME_RE = re.compile(r'^__.*$')
+# \Z, not $: a $ also matches just before a trailing newline, which would let
+# "name\n" pass as a legacy name and reach the exposition unescaped.
+METRIC_NAME_RE = re.compile(r'^[a-zA-Z_:][a-zA-Z0-9_:]*\Z')
+METRIC_LABEL_NAME_RE = re.compile(r'^[a-zA-Z_][a-zA-Z0-9_]*\Z')
+RESERVED_METRIC_LABEL_NAME_RE = re.compile(r'^__')
 
 
 def _init_legacy_validation() -> bool:
