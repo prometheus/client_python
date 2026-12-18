@@ -1,3 +1,4 @@
+import collections
 import math
 import os
 from threading import Lock
@@ -75,7 +76,8 @@ class MetricWrapperBase(Collector):
         # Functions that mutate the state of the metric, for example incrementing
         # a counter, will fail if the metric is not observable, because only if a
         # metric is observable will the value be initialized.
-        if not self._is_observable():
+        # This is the inverse of _is_observable(), inlined as it runs on every update.
+        if self._labelnames and not self._labelvalues:
             raise ValueError('%s metric is missing label values' % str(self._type))
 
     def _is_parent(self):
@@ -354,6 +356,7 @@ class Counter(MetricWrapperBase):
 
     def reset(self) -> None:
         """Reset the counter to zero. Use this when a logical process restarts without restarting the actual python process."""
+        self._raise_if_not_observable()
         self._value.set(0)
         self._created = time.time()
 
@@ -712,8 +715,7 @@ class Histogram(MetricWrapperBase):
             acc += self._buckets[i].get()
             samples.append(Sample('_bucket', {'le': floatToGoString(bound)}, acc, None, self._buckets[i].get_exemplar()))
         samples.append(Sample('_count', {}, acc, None, None))
-        if self._upper_bounds[0] >= 0:
-            samples.append(Sample('_sum', {}, self._sum.get(), None, None))
+        samples.append(Sample('_sum', {}, self._sum.get(), None, None))
         if _use_created:
             samples.append(Sample('_created', {}, self._created, None, None))
         return tuple(samples)
@@ -744,6 +746,7 @@ class Info(MetricWrapperBase):
 
     def info(self, val: Dict[str, str]) -> None:
         """Set info metric."""
+        self._raise_if_not_observable()
         if any(i is None for i in val.values()):
             raise ValueError('Label value cannot be None')
         val = {str(k): str(v) for k, v in val.items()}
@@ -769,6 +772,7 @@ class Enum(MetricWrapperBase):
         e.state('running')
 
      The first listed state will be the default.
+     The full metric name, including namespace and subsystem, is reserved as a label name.
      Enum metrics do not work in multiprocess mode.
     """
     _type = 'stateset'
@@ -784,10 +788,14 @@ class Enum(MetricWrapperBase):
                  _labelvalues: Optional[Sequence[str]] = None,
                  states: Optional[Sequence[str]] = None,
                  ):
-        if name in labelnames:
+        if name in labelnames or _build_full_name(self._type, name, namespace, subsystem, unit) in labelnames:
             raise ValueError(f'Overlapping labels for Enum metric: {name}')
         if not states:
             raise ValueError(f'No states provided for Enum metric: {name}')
+        # A repeated state is exposed as two samples with the same labels.
+        duplicates = sorted(s for s, count in collections.Counter(states).items() if count > 1)
+        if duplicates:
+            raise ValueError(f'Duplicate states for Enum metric {name}: {duplicates!r}')
         super().__init__(
             name=name,
             documentation=documentation,

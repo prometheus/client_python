@@ -4,6 +4,7 @@ import os
 from threading import Barrier, Event
 import time
 import unittest
+from unittest.mock import patch
 
 import pytest
 
@@ -62,6 +63,14 @@ class TestCounter(unittest.TestCase):
         created_after_reset = self.registry.get_sample_value('c_created')
         self.assertLess(created, created_after_reset)       
 
+    def test_reset_clears_exemplar(self):
+        self.counter.inc(2, exemplar={'trace_id': 'old'})
+        self.assertEqual({'trace_id': 'old'}, self.counter.collect()[0].samples[0].exemplar.labels)
+        self.counter.reset()
+        self.assertIsNone(self.counter.collect()[0].samples[0].exemplar)
+        self.counter.inc(exemplar={'trace_id': 'new'})
+        self.assertEqual({'trace_id': 'new'}, self.counter.collect()[0].samples[0].exemplar.labels)
+
     def test_repr(self):
         self.assertEqual(repr(self.counter), "prometheus_client.metrics.Counter(c)")
 
@@ -119,6 +128,12 @@ class TestCounter(unittest.TestCase):
 
         counter = Counter('counter', 'help', labelnames=('label',), registry=self.registry)
         assert_not_observable(counter.inc)
+
+    def test_reset_not_observable(self):
+        """.reset() must fail if the counter is not observable."""
+
+        counter = Counter('counter', 'help', labelnames=('label',), registry=self.registry)
+        assert_not_observable(counter.reset)
 
     def test_exemplar_invalid_label_name(self):
         with LegacyValidationContextManager():
@@ -279,9 +294,14 @@ class TestGauge(unittest.TestCase):
     def test_time_block_decorator_with_label(self):
         value = self.registry.get_sample_value
         self.assertEqual(None, value('g2', {'label1': 'foo'}))
-        with self.gauge_with_label.time() as metric:
-            metric.labels('foo')
-        self.assertLess(0, value('g2', {'label1': 'foo'}))
+        # Use a fake clock: on platforms with a coarse timer resolution
+        # (e.g. DEC Alpha) the real elapsed time of this empty block can
+        # be exactly 0, which made this test fail spuriously.
+        with patch('prometheus_client.context_managers.default_timer',
+                   side_effect=[100.0, 100.5]):
+            with self.gauge_with_label.time() as metric:
+                metric.labels('foo')
+        self.assertEqual(0.5, value('g2', {'label1': 'foo'}))
 
     def test_track_in_progress_not_observable(self):
         g = Gauge('test', 'help', labelnames=('label',), registry=self.registry)
@@ -583,6 +603,11 @@ class TestInfo(unittest.TestCase):
         self.assertEqual(None, self.registry.get_sample_value('i_info', {}))
         self.assertEqual(1, self.registry.get_sample_value('i_info', {'a': 'b', 'c': 'd'}))
 
+    def test_info_not_observable(self):
+        """.info() must fail if the Info metric is not observable."""
+
+        assert_not_observable(self.labels.info, {'a': 'b'})
+
     def test_labels(self):
         self.assertRaises(ValueError, self.labels.labels('a').info, {'l': ''})
         self.assertRaises(ValueError, self.labels.labels('a').info, {'il': None})
@@ -648,6 +673,12 @@ class TestEnum(unittest.TestCase):
         with pytest.raises(ValueError):
             Enum('e', 'help', registry=None, labelnames=['e'])
 
+    def test_duplicate_states(self):
+        registry = CollectorRegistry()
+        with self.assertRaisesRegex(ValueError, r"^Duplicate states for Enum metric e: \['a'\]$"):
+            Enum('e', 'help', states=['a', 'b', 'a'], registry=registry)
+        self.assertEqual(list(registry.collect()), [])
+
     def test_failed_init_does_not_pollute_registry(self):
         registry = CollectorRegistry()
         # A validation failure in __init__ must not leave a half-built collector
@@ -660,6 +691,23 @@ class TestEnum(unittest.TestCase):
         # The name is still free, so a correct definition registers and scrapes.
         Enum('task_state', 'help', states=['a', 'b'], registry=registry)
         self.assertEqual(1, registry.get_sample_value('task_state', {'task_state': 'a'}))
+
+    def test_prefixed_name_does_not_overlap_labels(self):
+        for namespace, subsystem in [('app', ''), ('', 'worker'), ('app', 'worker')]:
+            with self.subTest(namespace=namespace, subsystem=subsystem):
+                registry = CollectorRegistry()
+                name = '_'.join(part for part in (namespace, subsystem, 'state') if part)
+                with self.assertRaisesRegex(ValueError, 'Overlapping labels'):
+                    Enum('state', 'help', namespace=namespace, subsystem=subsystem,
+                         labelnames=[name], states=['a', 'b'], registry=registry)
+                self.assertEqual([], list(registry.collect()))
+
+                metric = Enum('state', 'help', namespace=namespace, subsystem=subsystem,
+                              labelnames=['tenant'], states=['a', 'b'], registry=registry)
+                metric.labels('one').state('a')
+                metric.labels('two').state('b')
+                self.assertEqual(1, registry.get_sample_value(name, {'tenant': 'one', name: 'a'}))
+                self.assertEqual(1, registry.get_sample_value(name, {'tenant': 'two', name: 'b'}))
 
 
 class TestMetricWrapper(unittest.TestCase):
@@ -870,6 +918,21 @@ class TestMetricWrapper(unittest.TestCase):
                     Counter('duplicate_labels', 'help', iter(labelnames), registry=registry)
                 self.assertEqual(str(error.exception), f'Duplicate label names: {expected!r}')
                 self.assertEqual(list(registry.collect()), [])
+
+    def test_empty_labelname_raises(self):
+        # The exposition would contain {="value"}, which no parser accepts.
+        for metric_type in (Counter, Gauge, Summary, Histogram, Info, Enum):
+            with self.subTest(metric_type=metric_type):
+                registry = CollectorRegistry()
+                kwargs = {'states': ['ready']} if metric_type is Enum else {}
+                with self.assertRaisesRegex(ValueError, '^label name cannot be empty$'):
+                    metric_type('empty_label', 'help', labelnames=[''], registry=registry, **kwargs)
+                self.assertEqual(list(registry.collect()), [])
+
+    def test_empty_exemplar_labelname_raises(self):
+        counter = Counter('empty_exemplar', 'help', registry=self.registry)
+        with self.assertRaisesRegex(ValueError, '^label name cannot be empty$'):
+            counter.inc(exemplar={'': 'abc'})
 
     def test_unique_labelnames_iterator(self):
         # Valid one-shot label iterables still preserve both names.
@@ -1158,6 +1221,19 @@ class TestCollectorRegistry(unittest.TestCase):
         Info('i', 'help', registry=registry)
         self.assertRaises(DuplicateTimeseries, Gauge, 'i_info', 'help', registry=registry)
 
+    def test_registration_reports_all_conflicts_without_reserving_names(self):
+        registry = CollectorRegistry()
+        Gauge('s_count', 'help', registry=registry)
+        Gauge('s_sum', 'help', registry=registry)
+
+        with self.assertRaises(DuplicateTimeseries) as error:
+            Summary('s', 'help', registry=registry)
+        self.assertEqual(error.exception.duplicates, {'s_count', 's_sum'})
+
+        # Neither of the other names should have been reserved by the failed registration.
+        Gauge('s', 'help', registry=registry)
+        Gauge('s_created', 'help', registry=registry)
+
     def test_unregister_works(self):
         registry = CollectorRegistry()
         s = Summary('s', 'help', registry=registry)
@@ -1179,6 +1255,27 @@ class TestCollectorRegistry(unittest.TestCase):
         # list too, otherwise a restricted registry keeps collecting it after it
         # was unregistered.
         self.assertEqual([], list(registry.restricted_registry(['foo']).collect()))
+
+    def test_register_no_names_collector_twice(self):
+        registry = CollectorRegistry(support_collectors_without_names=True)
+
+        class NamelessCollector:
+            def collect(self):
+                return [GaugeMetricFamily('foo', 'help', value=42)]
+
+        collector = NamelessCollector()
+        restricted = registry.restricted_registry(['foo'])
+        registry.register(collector)
+        registry.register(collector)
+        self.assertEqual(1, len(list(registry.collect())))
+        self.assertEqual(1, len(list(restricted.collect())))
+        registry.unregister(collector)
+        self.assertEqual([], list(registry.collect()))
+        self.assertEqual([], list(restricted.collect()))
+        registry.register(collector)
+        self.assertEqual(1, len(list(restricted.collect())))
+        registry.unregister(collector)
+        self.assertEqual([], list(restricted.collect()))
 
     def custom_collector(self, metric_family, registry):
         class CustomCollector:
@@ -1217,6 +1314,14 @@ class TestCollectorRegistry(unittest.TestCase):
 
         self.assertEqual([m], list(restricted_registry.collect()))
 
+    def test_restricted_registry_preserves_unit(self):
+        registry = CollectorRegistry()
+        Summary('s', 'help', unit='seconds', registry=registry).observe(7)
+
+        m = Metric('s_seconds', 'help', 'summary', unit='seconds')
+        m.samples = [Sample('s_seconds_sum', {}, 7)]
+        self.assertEqual([m], list(registry.restricted_registry(['s_seconds_sum']).collect()))
+
     def test_target_info_injected(self):
         registry = CollectorRegistry(target_info={'foo': 'bar'})
         self.assertEqual(1, registry.get_sample_value('target_info', {'foo': 'bar'}))
@@ -1242,6 +1347,14 @@ class TestCollectorRegistry(unittest.TestCase):
         self.assertEqual([m], list(registry.restricted_registry(['s_sum']).collect()))
 
         m = Metric('target', 'Target metadata', 'info')
+        m.samples = [Sample('target_info', {'foo': 'bar'}, 1)]
+        self.assertEqual([m], list(registry.restricted_registry(['target_info']).collect()))
+
+    def test_restricted_registry_collects_registered_target_info(self):
+        registry = CollectorRegistry()
+        Info('target', 'help', registry=registry).info({'foo': 'bar'})
+
+        m = Metric('target', 'help', 'info')
         m.samples = [Sample('target_info', {'foo': 'bar'}, 1)]
         self.assertEqual([m], list(registry.restricted_registry(['target_info']).collect()))
 

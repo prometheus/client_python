@@ -9,12 +9,55 @@ from prometheus_client import (
 )
 from prometheus_client.core import (
     BucketSpan, Exemplar, GaugeHistogramMetricFamily, GaugeMetricFamily,
-    HistogramMetricFamily, NativeHistogram, Timestamp,
+    HistogramMetricFamily, NativeHistogram, Timestamp, UnknownMetricFamily,
 )
 from prometheus_client.openmetrics.exposition import (
-    ALLOWUTF8, DOTS, escape_label_name, escape_metric_name, generate_latest,
-    UNDERSCORES, VALUES,
+    _generate_latest_2_0, ALLOWUTF8, DOTS, escape_label_name,
+    escape_metric_name, generate_latest, UNDERSCORES, VALUES,
 )
+from prometheus_client.openmetrics.parser import text_string_to_metric_families
+
+
+@pytest.mark.parametrize(('kind', 'version'), [
+    ('counter', '1.0.0'), ('counter', '2.0.0'),
+    ('histogram', '1.0.0'), ('histogram', '2.0.0'),
+    ('native_histogram', '2.0.0'),
+])
+@pytest.mark.parametrize(('escaping', 'label_name', 'expected_name'), [
+    (UNDERSCORES, 'trace.id', 'trace_id'),
+    (DOTS, 'trace.id', 'trace_dot_id'),
+    (VALUES, 'trace.id', 'U__trace_2e_id'),
+    (ALLOWUTF8, 'trace.id', '"trace.id"'),
+    (ALLOWUTF8, '花火', '"花火"'),
+    (DOTS, 'trace_id', 'trace__id'),
+    (VALUES, '花火', 'U___82b1__706b_'),
+    (ALLOWUTF8, 'trace"id\n\\', '"trace\\"id\\n\\\\"'),
+    (UNDERSCORES, 'trace_id', 'trace_id'),
+])
+def test_exemplar_label_name_escaping(kind, version, escaping, label_name, expected_name):
+    registry = CollectorRegistry()
+    labels = {label_name: 'abc'}
+    if kind == 'counter':
+        Counter('requests', 'Requests', registry=registry).inc(exemplar=labels)
+    elif kind == 'histogram':
+        Histogram('latency', 'Latency', registry=registry).observe(0.5, exemplar=labels)
+    else:
+        metric = HistogramMetricFamily('latency', 'Latency')
+        metric.add_sample('latency', {}, None, native_histogram=NativeHistogram(
+            1, 0.5, 0, 0.001, 0,
+            (BucketSpan(0, 1),), None, (1,), None,
+            [Exemplar(labels, 0.5)],
+        ))
+
+        class Collector:
+            def collect(self):
+                return [metric]
+
+        registry.register(Collector())
+
+    output = generate_latest(registry, escaping=escaping, version=version).decode('utf-8')
+    exemplar_value = '1.0' if kind == 'counter' else '0.5'
+    assert '# {{{}="abc"}} {}'.format(expected_name, exemplar_value) in output
 
 
 class TestGenerateText(unittest.TestCase):
@@ -95,6 +138,41 @@ sglang:token_usage 42.0
                 sample_name,
                 f"metadata/sample name mismatch for escaping={escaping}",
             )
+
+    def test_suffixes_dots_escaping(self) -> None:
+        h = Histogram('request_duration.seconds', 'A histogram', buckets=[1.0], registry=self.registry)
+        h.observe(0.5)
+        s = Summary('rpc.latency', 'A summary', registry=self.registry)
+        s.observe(0.5)
+        # Only the metric name is escaped, so the sample names keep their
+        # suffixes and match the metric name in HELP and TYPE.
+        self.assertEqual(b"""# HELP request__duration_dot_seconds A histogram
+# TYPE request__duration_dot_seconds histogram
+request__duration_dot_seconds_bucket{le="1.0"} 1.0
+request__duration_dot_seconds_bucket{le="+Inf"} 1.0
+request__duration_dot_seconds_count 1.0
+request__duration_dot_seconds_sum 0.5
+request__duration_dot_seconds_created 123.456
+# HELP rpc_dot_latency A summary
+# TYPE rpc_dot_latency summary
+rpc_dot_latency_count 1.0
+rpc_dot_latency_sum 0.5
+rpc_dot_latency_created 123.456
+# EOF
+""", generate_latest(self.registry, DOTS))
+
+    def test_counter_and_info_suffix_escaping(self) -> None:
+        Counter('api.calls', 'Calls', registry=self.registry).inc()
+        Info('app.build', 'Build', registry=self.registry).info({'version': '1'})
+        for escaping in (DOTS, VALUES):
+            with self.subTest(escaping=escaping):
+                text = generate_latest(self.registry, escaping).decode()
+                counter, info = text_string_to_metric_families(text)
+                self.assertEqual('counter', counter.type)
+                self.assertEqual([counter.name + '_total', counter.name + '_created'],
+                                 [sample.name for sample in counter.samples])
+                self.assertEqual('info', info.type)
+                self.assertEqual([info.name + '_info'], [sample.name for sample in info.samples])
 
     def test_counter_total(self) -> None:
         c = Counter('cc_total', 'A counter', registry=self.registry)
@@ -315,10 +393,55 @@ hh_bucket{le="0.0"} 1.0
 hh_bucket{le="0.5"} 1.0
 hh_bucket{le="1.0"} 1.0
 hh_bucket{le="+Inf"} 1.0
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="-1.0"} 0.0
+hh_bucket{le="-0.5"} 1.0
+hh_bucket{le="0.0"} 1.0
+hh_bucket{le="0.5"} 1.0
+hh_bucket{le="1.0"} 1.0
+hh_bucket{le="+Inf"} 1.0
 hh_count 1.0
+hh_sum -0.5
 hh_created 123.456
 # EOF
 """, generate_latest(self.registry, version="2.0.0"))
+
+    def test_histogram_negative_buckets_one_labelset(self) -> None:
+        hfm = HistogramMetricFamily("hh", "A histogram")
+        hfm.add_sample("hh_bucket", {"l": "neg", "le": "-1.0"}, 0.0, None, None, None)
+        hfm.add_sample("hh_bucket", {"l": "neg", "le": "+Inf"}, 1.0, None, None, None)
+        hfm.add_sample("hh_count", {"l": "neg"}, 1.0, None, None, None)
+        hfm.add_sample("hh_sum", {"l": "neg"}, -0.5, None, None, None)
+        hfm.add_sample("hh_bucket", {"l": "pos", "le": "0.0"}, 0.0, None, None, None)
+        hfm.add_sample("hh_bucket", {"l": "pos", "le": "1.0"}, 1.0, None, None, None)
+        hfm.add_sample("hh_bucket", {"l": "pos", "le": "+Inf"}, 1.0, None, None, None)
+        hfm.add_sample("hh_count", {"l": "pos"}, 1.0, None, None, None)
+        hfm.add_sample("hh_sum", {"l": "pos"}, 0.5, None, None, None)
+        self.custom_collector(hfm)
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{l="neg",le="-1.0"} 0.0
+hh_bucket{l="neg",le="+Inf"} 1.0
+hh_bucket{l="pos",le="0.0"} 0.0
+hh_bucket{l="pos",le="1.0"} 1.0
+hh_bucket{l="pos",le="+Inf"} 1.0
+hh_count{l="pos"} 1.0
+hh_sum{l="pos"} 0.5
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+
+    def test_histogram_malformed_bucket_bound(self) -> None:
+        hfm = HistogramMetricFamily("hh", "A histogram")
+        hfm.add_sample("hh_bucket", {"le": "1s"}, 1.0, None, None, None)
+        hfm.add_sample("hh_count", {}, 1.0, None, None, None)
+        self.custom_collector(hfm)
+        self.assertIn(b'hh_bucket{le="1s"} 1.0\nhh_count 1.0\n', generate_latest(self.registry, version="1.0.0"))
 
     def test_histogram_exemplar(self) -> None:
         s = Histogram('hh', 'A histogram', buckets=[1, 2, 3, 4], registry=self.registry)
@@ -527,6 +650,172 @@ ts{foo="h"} 0.0 -123.000000456
 nh_version {count:5,sum:10,schema:0,zero_threshold:0.01,zero_count:2,negative_spans:[0:1],negative_deltas:[4],positive_spans:[0:1],positive_deltas:[3]}
 # EOF
 """, generate_latest(self.registry, version="2.0.0"))
+
+
+
+class TestGenerateText20(unittest.TestCase):
+    def setUp(self):
+        self.registry = CollectorRegistry()
+
+    def custom_collector(self, metric_family: Any) -> None:
+        class CustomCollector:
+            def collect(self):
+                return [metric_family]
+
+        self.registry.register(CustomCollector())
+
+    def test_gauge(self) -> None:
+        g = Gauge('gg', 'A gauge', registry=self.registry)
+        g.set(17)
+        self.assertEqual(b'# TYPE gg gauge\n# HELP gg A gauge\ngg 17.0\n# EOF\n',
+                         _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_gauge_unit_and_labels(self) -> None:
+        g = Gauge('gg_bytes', 'A gauge', ['a', 'b'], registry=self.registry, unit='bytes')
+        g.labels('c', 'd').set(17)
+        self.assertEqual(b"""# TYPE gg_bytes gauge
+# UNIT gg_bytes bytes
+# HELP gg_bytes A gauge
+gg_bytes{a="c",b="d"} 17.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_gauge_timestamp(self) -> None:
+        g = GaugeMetricFamily('gg', 'A gauge', labels=['a'])
+        g.add_metric(['b'], 17, timestamp=1520879607.789)
+        self.custom_collector(g)
+        self.assertEqual(b"""# TYPE gg gauge
+# HELP gg A gauge
+gg{a="b"} 17.0 1520879607.789
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_gauge_utf8(self) -> None:
+        g = Gauge('gg.with.dots', 'A gauge', ['label.with.dots'], registry=self.registry)
+        g.labels('v').set(17)
+        self.assertEqual(b"""# TYPE "gg.with.dots" gauge
+# HELP "gg.with.dots" A gauge
+{"gg.with.dots","label.with.dots"="v"} 17.0
+# EOF
+""", _generate_latest_2_0(self.registry, ALLOWUTF8))
+
+    def test_gauge_utf8_escaped_underscores(self) -> None:
+        g = Gauge('gg.with.dots', 'A gauge', ['label.with.dots'], registry=self.registry)
+        g.labels('v').set(17)
+        self.assertEqual(b"""# TYPE gg_with_dots gauge
+# HELP gg_with_dots A gauge
+gg_with_dots{label_with_dots="v"} 17.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_gauge_exemplar_dropped(self) -> None:
+        metric = Metric('gg', 'A gauge', 'gauge')
+        metric.add_sample('gg', {}, 1, None, Exemplar({'a': 'b'}, 0.5, 123))
+        self.custom_collector(metric)
+        self.assertEqual(b'# TYPE gg gauge\n# HELP gg A gauge\ngg 1.0\n# EOF\n',
+                         _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_info(self) -> None:
+        i = Info('ii', 'A info', ['a', 'b'], registry=self.registry)
+        i.labels('c', 'd').info({'foo': 'bar'})
+        self.assertEqual(b"""# TYPE ii_info info
+# HELP ii_info A info
+ii_info{a="c",b="d",foo="bar"} 1.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_info_escaping(self) -> None:
+        i = Info('ii', 'A info', registry=self.registry)
+        i.info({'name': 'pretty "name"\n\\'})
+        self.assertEqual(b"""# TYPE ii_info info
+# HELP ii_info A info
+ii_info{name="pretty \\"name\\"\\n\\\\"} 1.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_unknown(self) -> None:
+        u = UnknownMetricFamily('uu', 'An unknown', labels=['a'])
+        u.add_metric(['b'], 42.23)
+        self.custom_collector(u)
+        self.assertEqual(b"""# TYPE uu unknown
+# HELP uu An unknown
+uu{a="b"} 42.23
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_unknown_exemplar_dropped(self) -> None:
+        metric = Metric('uu', 'An unknown', 'untyped')
+        metric.add_sample('uu', {}, 1, None, Exemplar({'a': 'b'}, 0.5, 123))
+        self.custom_collector(metric)
+        self.assertEqual(b'# TYPE uu unknown\n# HELP uu An unknown\nuu 1.0\n# EOF\n',
+                         _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_unicode(self) -> None:
+        g = Gauge('gg', '\u4500', ['l'], registry=self.registry)
+        g.labels('\u4500').set(1)
+        self.assertEqual(b"""# TYPE gg gauge
+# HELP gg \xe4\x94\x80
+gg{l="\xe4\x94\x80"} 1.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_escaping(self) -> None:
+        g = Gauge('gg', 'A\ngau\\ge\"', ['a'], registry=self.registry)
+        g.labels('\\x\n"').set(1)
+        self.assertEqual(b"""# TYPE gg gauge
+# HELP gg A\\ngau\\\\ge\\"
+gg{a="\\\\x\\n\\""} 1.0
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_nonnumber(self) -> None:
+        class MyNumber:
+            def __repr__(self):
+                return "MyNumber(123)"
+
+            def __float__(self):
+                return 123.0
+
+        class MyCollector:
+            def collect(self):
+                metric = Metric("nonnumber", "Non number", 'untyped')
+                metric.add_sample("nonnumber", {}, MyNumber())
+                yield metric
+
+        self.registry.register(MyCollector())
+        self.assertEqual(b'# TYPE nonnumber unknown\n# HELP nonnumber Non number\nnonnumber 123.0\n# EOF\n',
+                         _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_timestamp(self) -> None:
+        metric = Metric("ts", "help", 'unknown')
+        metric.add_sample("ts", {"foo": "a"}, 0, 123.456)
+        metric.add_sample("ts", {"foo": "b"}, 0, -123.456)
+        metric.add_sample("ts", {"foo": "c"}, 0, 123)
+        metric.add_sample("ts", {"foo": "d"}, 0, Timestamp(123, 456000000))
+        metric.add_sample("ts", {"foo": "e"}, 0, Timestamp(123, 456000))
+        metric.add_sample("ts", {"foo": "f"}, 0, Timestamp(123, 456))
+        self.custom_collector(metric)
+        self.assertEqual(b"""# TYPE ts unknown
+# HELP ts help
+ts{foo="a"} 0.0 123.456
+ts{foo="b"} 0.0 -123.456
+ts{foo="c"} 0.0 123
+ts{foo="d"} 0.0 123.456000000
+ts{foo="e"} 0.0 123.000456000
+ts{foo="f"} 0.0 123.000000456
+# EOF
+""", _generate_latest_2_0(self.registry, UNDERSCORES))
+
+    def test_unsupported_type(self) -> None:
+        Summary('ss', 'A summary', registry=self.registry)
+        with self.assertRaises(NotImplementedError):
+            _generate_latest_2_0(self.registry, UNDERSCORES)
+
+    def test_version_2_0_0_served_by_1_0_writer_until_supported(self) -> None:
+        g = Gauge('gg', 'A gauge', registry=self.registry)
+        g.set(17)
+        self.assertEqual(b'# HELP gg A gauge\n# TYPE gg gauge\ngg 17.0\n# EOF\n',
+                         generate_latest(self.registry, version="2.0.0"))
 
 
 @pytest.mark.parametrize("scenario", [

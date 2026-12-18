@@ -33,6 +33,11 @@ cases when adding functionality.
 
 * Import statements can be automatically formatted using [isort].
 
+## Releasing
+
+Maintainers cut releases with `tools/release.sh`. The comment at the top of the
+script describes its requirements and steps.
+
 
 [our mailing list]: https://groups.google.com/forum/?fromgroups#!forum/prometheus-developers
 [Developer Certificate of Origin]: https://github.com/prometheus/prometheus/wiki/DCO-signing
