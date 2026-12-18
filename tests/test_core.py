@@ -18,6 +18,9 @@ from prometheus_client.core import (
 from prometheus_client.decorator import getargspec
 from prometheus_client.exposition import generate_latest
 from prometheus_client.metrics import _get_use_created
+from prometheus_client.openmetrics.exposition import (
+    generate_latest as openmetrics_generate_latest,
+)
 from prometheus_client.validation import (
     disable_legacy_validation, enable_legacy_validation,
 )
@@ -611,6 +614,33 @@ class TestInfo(unittest.TestCase):
 
         self.labels.labels('a').info({'foo': 'bar'})
         self.assertEqual(1, self.registry.get_sample_value('il_info', {'l': 'a', 'foo': 'bar'}))
+
+    def test_non_string_keys_and_values(self):
+        cases = (
+            ({'version': 1}, {'version': '1'}),
+            ({'temperature': 49.0}, {'temperature': '49.0'}),
+            ({1: 'x'}, {'1': 'x'}),
+            ({'tags': ['a', 'b']}, {'tags': "['a', 'b']"}),
+        )
+        for val, expected in cases:
+            with self.subTest(val=val):
+                self.info.info(val)
+                self.labels.labels('a').info(val)
+                self.assertEqual(1, self.registry.get_sample_value('i_info', expected))
+                self.assertEqual(1, self.registry.get_sample_value('il_info', dict(expected, l='a')))
+                # The registry stays scrapeable in both formats.
+                generate_latest(self.registry)
+                openmetrics_generate_latest(self.registry)
+        self.info.info({'version': 1})
+        self.assertIn(b'i_info{version="1"} 1.0', generate_latest(self.registry))
+        self.assertIn(b'i_info{version="1"} 1.0', openmetrics_generate_latest(self.registry))
+
+    def test_overlap_checked_after_str(self):
+        class Key:
+            def __str__(self):
+                return 'l'
+
+        self.assertRaisesRegex(ValueError, 'Overlapping', self.labels.labels('a').info, {Key(): 'x'})
 
 
 class TestEnum(unittest.TestCase):
