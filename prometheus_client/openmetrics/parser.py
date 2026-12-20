@@ -628,11 +628,11 @@ def text_fd_to_metric_families(fd):
                         raise ValueError("Mix of timestamp presence within a group: " + line)
                     if group_timestamp is not None and group_timestamp > sample.timestamp and typ != 'info':
                         raise ValueError("Timestamps went backwards within a group: " + line)
-                else:
+                if g != group or sample.timestamp != group_timestamp:
                     group_timestamp_samples = set()
 
                 series_id = (sample.name, tuple(sorted(sample.labels.items())))
-                if sample.timestamp != group_timestamp or series_id not in group_timestamp_samples:
+                if series_id not in group_timestamp_samples:
                     # Not a duplicate due to timestamp truncation.
                     samples.append(sample)
                 group_timestamp_samples.add(series_id)

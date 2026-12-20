@@ -450,6 +450,38 @@ a{a="foo"} 1.0
 """)
         self.assertEqual([StateSetMetricFamily("a", "help", {'foo': True, 'bar': False})], list(families))
 
+    def test_summary_samples_at_multiple_timestamps(self):
+        families = text_string_to_metric_families("""# TYPE a summary
+a_count 2 0.0000000000
+a_sum 3 0.0000000000
+a_count 3 0.0000000001
+a_sum 4 0.0000000001
+a_count 4 0.0000000010
+a_sum 6 0.0000000010
+# EOF
+""")
+        summary = SummaryMetricFamily("a", "")
+        summary.add_metric([], 2, 3, Timestamp(0, 0))
+        summary.add_metric([], 4, 6, Timestamp(0, 1))
+        self.assertEqual([summary], list(families))
+
+    def test_histogram_samples_at_multiple_timestamps(self):
+        families = text_string_to_metric_families("""# TYPE a histogram
+a_bucket{le="1.0"} 1 10
+a_bucket{le="+Inf"} 2 10
+a_count 2 10
+a_sum 3 10
+a_bucket{le="1.0"} 2 11
+a_bucket{le="+Inf"} 4 11
+a_count 4 11
+a_sum 6 11
+# EOF
+""")
+        histogram = HistogramMetricFamily("a", "")
+        histogram.add_metric([], [("1.0", 1), ("+Inf", 2)], 3, Timestamp(10, 0))
+        histogram.add_metric([], [("1.0", 2), ("+Inf", 4)], 6, Timestamp(11, 0))
+        self.assertEqual([histogram], list(families))
+
     def test_duplicate_timestamps(self):
         families = text_string_to_metric_families("""# TYPE a gauge
 # HELP a help
