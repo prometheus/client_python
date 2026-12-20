@@ -3,6 +3,7 @@ from threading import Lock
 from typing import Dict, Iterable, List, Optional, Protocol, Set
 
 from .metrics_core import Metric
+from .validation import _validate_info_labels
 
 
 class Collector(Protocol):
@@ -120,6 +121,11 @@ class CollectorRegistry:
         return RestrictedRegistry(names, self)
 
     def set_target_info(self, labels: Optional[Dict[str, str]]) -> None:
+        if labels:
+            # Validate and copy before touching registry state, so an
+            # invalid dict leaves the previous target_info in place and
+            # later mutation of the caller's dict has no effect.
+            labels = _validate_info_labels(labels)
         with self._lock:
             if labels:
                 if not self._target_info and 'target_info' in self._names_to_collectors:
@@ -131,11 +137,13 @@ class CollectorRegistry:
 
     def get_target_info(self) -> Optional[Dict[str, str]]:
         with self._lock:
-            return self._target_info
+            if self._target_info is None:
+                return None
+            return dict(self._target_info)
 
     def _target_info_metric(self):
         m = Metric('target', 'Target metadata', 'info')
-        m.add_sample('target_info', self._target_info, 1)
+        m.add_sample('target_info', dict(self._target_info), 1)
         return m
 
     def get_sample_value(self, name: str, labels: Optional[Dict[str, str]] = None) -> Optional[float]:

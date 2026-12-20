@@ -17,7 +17,8 @@ from .registry import Collector, CollectorRegistry, REGISTRY
 from .samples import Exemplar, Sample
 from .utils import floatToGoString, INF
 from .validation import (
-    _validate_exemplar, _validate_labelnames, _validate_metric_name,
+    _validate_exemplar, _validate_info_labels, _validate_labelnames,
+    _validate_metric_name,
 )
 
 T = TypeVar('T', bound='MetricWrapperBase')
@@ -750,14 +751,13 @@ class Info(MetricWrapperBase):
         if self._labelname_set.intersection(val.keys()):
             raise ValueError('Overlapping labels for Info metric, metric: {} child: {}'.format(
                 self._labelnames, val))
-        if any(i is None for i in val.values()):
-            raise ValueError('Label value cannot be None')
+        normalized = _validate_info_labels(val)
         with self._lock:
-            self._value = dict(val)
+            self._value = normalized
 
     def _child_samples(self) -> Iterable[Sample]:
         with self._lock:
-            return (Sample('_info', self._value, 1.0, None, None),)
+            return (Sample('_info', dict(self._value), 1.0, None, None),)
 
 
 class Enum(MetricWrapperBase):
