@@ -600,6 +600,20 @@ class TestInfo(unittest.TestCase):
         self.assertEqual(None, self.registry.get_sample_value('i_info', {}))
         self.assertEqual(1, self.registry.get_sample_value('i_info', {'a': 'b', 'c': 'd'}))
 
+    def test_info_non_string_values_converted(self):
+        # Like label values elsewhere, non-string values are converted
+        # instead of crashing exposition at scrape time.
+        self.info.info({'version': 123})
+        self.assertEqual(1, self.registry.get_sample_value('i_info', {'version': '123'}))
+        self.assertIn(b'i_info{version="123"} 1.0', generate_latest(self.registry))
+
+    def test_info_invalid_label_names(self):
+        self.info.info({'a': 'b'})
+        for val in ({'': 'x'}, {'__reserved': 'x'}, {123: 'x'}, {'a': None}):
+            self.assertRaises(ValueError, self.info.info, val)
+        # A rejected call leaves the previous value in place.
+        self.assertEqual(1, self.registry.get_sample_value('i_info', {'a': 'b'}))
+
     def test_info_not_observable(self):
         """.info() must fail if the Info metric is not observable."""
 
@@ -1053,6 +1067,16 @@ class TestMetricFamilies(unittest.TestCase):
         self.custom_collector(cmf)
         self.assertEqual(1, self.registry.get_sample_value('i_info', {'a': 'b', 'c': 'd'}))
 
+    def test_info_invalid_labels(self):
+        cmf = InfoMetricFamily('i', 'help', labels=['a'])
+        # Overlapping, reserved, empty and None-valued labels are rejected
+        # instead of silently overwriting or emitting invalid exposition.
+        self.assertRaises(ValueError, cmf.add_metric, ['b'], {'a': 'x'})
+        self.assertRaises(ValueError, cmf.add_metric, ['b'], {'__reserved': 'x'})
+        self.assertRaises(ValueError, cmf.add_metric, ['b'], {'': 'x'})
+        self.assertRaises(ValueError, cmf.add_metric, ['b'], {'c': None})
+        self.assertEqual([], cmf.samples)
+
     def test_stateset(self):
         self.custom_collector(StateSetMetricFamily('s', 'help', value={'a': True, 'b': True, }))
         self.assertEqual(1, self.registry.get_sample_value('s', {'s': 'a'}))
@@ -1307,6 +1331,19 @@ class TestCollectorRegistry(unittest.TestCase):
         self.assertRaises(ValueError, registry.set_target_info, {'foo': 'bar'})
         registry.unregister(i)
         registry.set_target_info({'foo': 'bar'})
+
+    def test_target_info_validated_and_copied(self):
+        labels = {'version': 123}
+        registry = CollectorRegistry(target_info=labels)
+        self.assertEqual(1, registry.get_sample_value('target_info', {'version': '123'}))
+        # Mutating the caller's dict, or the returned dict, has no effect.
+        labels['version'] = 'changed'
+        registry.get_target_info()['version'] = 'changed'
+        self.assertEqual(1, registry.get_sample_value('target_info', {'version': '123'}))
+        # Invalid labels are rejected and leave the old value in place.
+        for val in ({'': 'x'}, {'__reserved': 'x'}, {123: 'x'}, {'a': None}):
+            self.assertRaises(ValueError, registry.set_target_info, val)
+        self.assertEqual(1, registry.get_sample_value('target_info', {'version': '123'}))
 
     def test_target_info_restricted_registry(self):
         registry = CollectorRegistry(target_info={'foo': 'bar'})
