@@ -31,6 +31,8 @@ class MutexValue:
     def set(self, value, timestamp=None):
         with self._lock:
             self._value = value
+            # A counter reset starts a new series of observations.
+            self._exemplar = None
 
     def set_exemplar(self, exemplar):
         with self._lock:

@@ -15,6 +15,8 @@ from prometheus_client.core import (
 from prometheus_client.multiprocess import (
     mark_process_dead, MultiProcessCollector,
 )
+from prometheus_client.openmetrics.exposition import \
+    generate_latest as openmetrics_generate_latest
 from prometheus_client.values import (
     get_value_class, MultiProcessValue, MutexValue,
 )
@@ -122,6 +124,25 @@ class TestMultiProcess(unittest.TestCase):
         self.assertEqual(2, self.registry.get_sample_value('h_bucket', {'le': '+Inf'}))
         self.assertEqual(2, self.registry.get_sample_value('h_count'))
         self.assertTrue(math.isnan(self.registry.get_sample_value('h_sum')))
+
+    def test_histogram_negative_buckets(self):
+        h1 = Histogram('h', 'help', labelnames=['l'], buckets=[-1, 0, 1], registry=None)
+        values.ValueClass = MultiProcessValue(lambda: 456)
+        h2 = Histogram('h', 'help', labelnames=['l'], buckets=[-1, 0, 1], registry=None)
+        h1.labels('x').observe(-0.5)
+        h2.labels('x').observe(2)
+
+        self.assertEqual(1, self.registry.get_sample_value('h_bucket', {'l': 'x', 'le': '0.0'}))
+        self.assertEqual(2, self.registry.get_sample_value('h_bucket', {'l': 'x', 'le': '+Inf'}))
+        self.assertEqual(2, self.registry.get_sample_value('h_count', {'l': 'x'}))
+        self.assertEqual(1.5, self.registry.get_sample_value('h_sum', {'l': 'x'}))
+        # OpenMetrics 1.0 doesn't allow _sum with negative buckets, or _count without _sum. 2.0 has both.
+        om_1_0 = openmetrics_generate_latest(self.registry, version='1.0.0')
+        self.assertNotIn(b'h_sum', om_1_0)
+        self.assertNotIn(b'h_count', om_1_0)
+        om_2_0 = openmetrics_generate_latest(self.registry, version='2.0.0')
+        self.assertIn(b'h_sum{l="x"} 1.5', om_2_0)
+        self.assertIn(b'h_count{l="x"} 2.0', om_2_0)
 
     def test_gauge_all(self):
         g1 = Gauge('g', 'help', registry=None)
@@ -243,6 +264,16 @@ class TestMultiProcess(unittest.TestCase):
         values.close_all_multiprocess_files()
         mark_process_dead(123, os.environ['PROMETHEUS_MULTIPROC_DIR'])
         self.assertEqual(2, self.registry.get_sample_value('g'))
+
+    def test_gauge_mostrecent_never_set(self):
+        # A child created but never set() has a stored timestamp of 0. It must
+        # still be reported as 0, like every other gauge mode, rather than
+        # dropped from collection because 0 is not strictly greater than the
+        # default timestamp of 0.
+        Gauge('g', 'help', registry=None, multiprocess_mode='mostrecent')
+        values.ValueClass = MultiProcessValue(lambda: 456)
+        Gauge('g', 'help', registry=None, multiprocess_mode='mostrecent')
+        self.assertEqual(0, self.registry.get_sample_value('g'))
 
     def test_namespace_subsystem(self):
         c1 = Counter('c', 'help', registry=None, namespace='ns', subsystem='ss')
@@ -522,6 +553,28 @@ class TestMultiProcess(unittest.TestCase):
         open(os.path.join(self.tempdir, 'counter_9999999.db'), 'wb').close()
 
         self.assertEqual(1, self.registry.get_sample_value('c_total'))
+
+    def test_collect_ignores_foreign_db_files(self):
+        pid = 0
+        values.ValueClass = MultiProcessValue(lambda: pid)
+        c = Counter('c', 'help', registry=None)
+        g = Gauge('g', 'help', registry=None, multiprocess_mode='livesum')
+        c.inc(1)
+        g.set(2)
+        # Process identifiers do not have to be integers.
+        pid = 'worker_1'
+        c.inc(1)
+        g.set(3)
+
+        # Other .db files in the directory, some named like metric files.
+        # None of them can be parsed as a metric file.
+        sqlite_header = b'SQLite format 3\x00' + b'\x00' * 4080
+        for name in ('app.db', 'cache_0.db', 'counter.db', 'gauge_unknown_0.db'):
+            with open(os.path.join(self.tempdir, name), 'wb') as f:
+                f.write(sqlite_header)
+
+        self.assertEqual(2, self.registry.get_sample_value('c_total'))
+        self.assertEqual(5, self.registry.get_sample_value('g'))
 
     def test_remove_clear_warning(self):
         os.environ['PROMETHEUS_MULTIPROC_DIR'] = self.tempdir

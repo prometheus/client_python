@@ -51,3 +51,14 @@ class MetricsResourceTest(TestCase):
         d.addCallback(self.assertEqual, generate_latest(self.registry, ALLOWUTF8))
 
         return d
+
+
+class MetricsResourceSubclassTest(TestCase):
+    @skipUnless(HAVE_TWISTED, "Don't have twisted installed.")
+    def test_can_be_subclassed(self):
+        class MyMetricsResource(MetricsResource):
+            pass
+
+        registry = CollectorRegistry()
+        resource = MyMetricsResource(registry=registry)
+        self.assertIsInstance(resource, MetricsResource)

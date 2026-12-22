@@ -99,8 +99,7 @@ class _PrometheusRedirectHandler(HTTPRedirectHandler):
         # indicate the method, by monkeypatching this, instead of setting the
         # Request object's method attribute.
         m = getattr(req, "method", req.get_method())
-        if not (code in (301, 302, 303, 307) and m in ("GET", "HEAD")
-                or code in (301, 302, 303) and m in ("POST", "PUT")):
+        if code not in (301, 302, 303, 307, 308):
             raise HTTPError(req.full_url, code, msg, headers, fp)
         new_request = Request(
             newurl.replace(' ', '%20'),  # space escaping in new url if needed.
@@ -111,6 +110,9 @@ class _PrometheusRedirectHandler(HTTPRedirectHandler):
         )
         new_request.method = m
         return new_request
+
+    # urllib only routes a 308 to http_error_308 from Python 3.11 on.
+    http_error_308 = HTTPRedirectHandler.http_error_302
 
 
 def _bake_output(registry, accept_header, accept_encoding_header, params, disable_compression):
@@ -258,18 +260,22 @@ def start_wsgi_server(
     TmpServer.address_family, addr = _get_best_family(addr, port)
     app = make_wsgi_app(registry)
     httpd = make_server(addr, port, app, TmpServer, handler_class=_SilentHandler)
-    if certfile and keyfile:
-        context = _get_ssl_ctx(
-            certfile,
-            keyfile,
-            protocol,
-            client_cafile,
-            client_capath,
-            client_auth_required,
-            tls_min_version,
-            tls_max_version
-        )
-        httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    try:
+        if certfile and keyfile:
+            context = _get_ssl_ctx(
+                certfile,
+                keyfile,
+                protocol,
+                client_cafile,
+                client_capath,
+                client_auth_required,
+                tls_min_version,
+                tls_max_version
+            )
+            httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    except Exception:
+        httpd.server_close()
+        raise
     t = threading.Thread(target=httpd.serve_forever)
     t.daemon = True
     t.start()
@@ -291,7 +297,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
     Returns: UTF-8 encoded string containing the metrics in text format.
     """
 
-    def sample_line(samples):
+    def sample_line(samples, metric_name, metric_type):
         if samples.labels:
             labelstr = '{0}'.format(','.join(
                 # Label values always support UTF-8
@@ -307,7 +313,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
         if escaping != openmetrics.ALLOWUTF8 or openmetrics._is_valid_legacy_metric_name(samples.name):
             if labelstr:
                 labelstr = '{{{0}}}'.format(labelstr)
-            return f'{openmetrics.escape_metric_name(samples.name, escaping)}{labelstr} {floatToGoString(samples.value)}{timestamp}\n'
+            return f'{openmetrics._escape_sample_name(samples.name, metric_name, metric_type, escaping)}{labelstr} {floatToGoString(samples.value)}{timestamp}\n'
         maybe_comma = ''
         if labelstr:
             maybe_comma = ','
@@ -339,13 +345,16 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
 
             om_samples: Dict[str, List[str]] = {}
             for s in metric.samples:
+                # The text format has no native histograms, as in OpenMetrics 1.0.
+                if s.native_histogram:
+                    continue
                 for suffix in ['_created', '_gsum', '_gcount']:
                     if s.name == metric.name + suffix:
                         # OpenMetrics specific sample, put in a gauge at the end.
-                        om_samples.setdefault(suffix, []).append(sample_line(s))
+                        om_samples.setdefault(suffix, []).append(sample_line(s, s.name, 'gauge'))
                         break
                 else:
-                    output.append(sample_line(s))
+                    output.append(sample_line(s, mname, mtype))
         except Exception as exception:
             exception.args = (exception.args or ('',)) + (metric,)
             raise
@@ -822,9 +831,11 @@ def _escape_grouping_key(k, v):
     if v == "":
         # Per https://github.com/prometheus/pushgateway/pull/346.
         return k + "@base64", "="
-    elif '/' in v or ' ' in v:
+    elif '/' in v or ' ' in v or v in ('.', '..'):
         # Added in Pushgateway 0.9.0.
-        # Use base64 encoding for values containing slashes or spaces
+        # Use base64 encoding for values containing slashes or spaces, and
+        # for "." and "..", which would otherwise be removed from the URL
+        # path as dot segments (the Pushgateway answers with a redirect).
         return k + "@base64", base64.urlsafe_b64encode(v.encode("utf-8")).decode("utf-8")
     else:
         return k, quote_plus(v)

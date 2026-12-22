@@ -46,13 +46,13 @@ class CollectorRegistry:
         """Add a collector to the registry."""
         with self._lock:
             names = self._get_names(collector)
-            duplicates = set(self._names_to_collectors).intersection(names)
+            duplicates = {name for name in names if name in self._names_to_collectors}
             if duplicates:
                 raise DuplicateTimeseries(duplicates)
             for name in names:
                 self._names_to_collectors[name] = collector
             self._collector_to_names[collector] = names
-            if self._support_collectors_without_names and not names:
+            if self._support_collectors_without_names and not names and collector not in self._collectors_without_names:
                 self._collectors_without_names.append(collector)
 
     def unregister(self, collector: Collector) -> None:
@@ -164,7 +164,9 @@ class RestrictedRegistry:
             if 'target_info' in self._name_set and self._registry._target_info:
                 target_info_metric = self._registry._target_info_metric()
             for name in self._name_set:
-                if name != 'target_info' and name in self._registry._names_to_collectors:
+                if name == 'target_info' and target_info_metric is not None:
+                    continue
+                if name in self._registry._names_to_collectors:
                     collectors.add(self._registry._names_to_collectors[name])
         if target_info_metric:
             yield target_info_metric

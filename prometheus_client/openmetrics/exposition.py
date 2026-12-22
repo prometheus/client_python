@@ -16,6 +16,10 @@ CONTENT_TYPE_LATEST_2_0 = 'application/openmetrics-text; version=2.0.0; charset=
 ESCAPING_HEADER_TAG = 'escaping'
 
 
+# TODO: remove once every metric type is supported by _generate_latest_2_0, so
+# that version 2.0.0 is chosen by content negotiation alone.
+_openmetrics_2_enabled = False
+
 ALLOWUTF8 = 'allow-utf-8'
 UNDERSCORES = 'underscores'
 DOTS = 'dots'
@@ -32,13 +36,13 @@ def _is_valid_exemplar_metric(metric, sample):
     return False
 
 
-def _compose_exemplar_string(metric, sample, exemplar):
+def _compose_exemplar_string(metric, sample, exemplar, escaping=UNDERSCORES):
     """Constructs an exemplar string."""
     if not _is_valid_exemplar_metric(metric, sample):
         raise ValueError(f"Metric {metric.name} has exemplars, but is not a histogram bucket or counter")
     labels = '{{{0}}}'.format(','.join(
         ['{}="{}"'.format(
-            k, v.replace('\\', r'\\').replace('\n', r'\n').replace('"', r'\"'))
+            escape_label_name(k, escaping), v.replace('\\', r'\\').replace('\n', r'\n').replace('"', r'\"'))
             for k, v in sorted(exemplar.labels.items())]))
     if exemplar.timestamp is not None:
         exemplarstr = ' # {} {} {}'.format(
@@ -55,8 +59,22 @@ def _compose_exemplar_string(metric, sample, exemplar):
     return exemplarstr
 
 
+def _is_negative_bound(le):
+    try:
+        return float(le) < 0
+    except (TypeError, ValueError):
+        # Write a malformed custom bucket out as is instead of failing the scrape.
+        return False
+
+
 def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
     '''Returns the metrics from the registry in latest text format as a string.'''
+    if _openmetrics_2_enabled and parse_version(version) == (2, 0, 0):
+        return _generate_latest_2_0(registry, escaping)
+    return _generate_latest_1_0(registry, escaping, version)
+
+
+def _generate_latest_1_0(registry, escaping, version):
     output = []
     for metric in registry.collect():
         try:
@@ -66,7 +84,17 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
             output.append(f'# TYPE {escape_metric_name(mname, escaping)} {metric.type}\n')
             if metric.unit:
                 output.append(f'# UNIT {escape_metric_name(mname, escaping)} {metric.unit}\n')
+            # OpenMetrics 1.0 doesn't allow _sum on a histogram with negative
+            # buckets, and only allows _count when there's a _sum.
+            negative_bucket_labels = set()
+            if metric.type == 'histogram' and parse_version(version) < (2, 0, 0):
+                for s in metric.samples:
+                    if s.name == mname + '_bucket' and _is_negative_bound(s.labels.get('le')):
+                        negative_bucket_labels.add(frozenset((k, v) for k, v in s.labels.items() if k != 'le'))
             for s in metric.samples:
+                if (negative_bucket_labels and s.name in (mname + '_sum', mname + '_count')
+                        and frozenset(s.labels.items()) in negative_bucket_labels):
+                    continue
                 if escaping == ALLOWUTF8 and not _is_valid_legacy_metric_name(s.name):
                     labelstr = escape_metric_name(s.name, escaping)
                     if s.labels:
@@ -84,7 +112,7 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
                 if labelstr:
                     labelstr = "{" + labelstr + "}"
                 if s.exemplar:
-                    exemplarstr = _compose_exemplar_string(metric, s, s.exemplar)
+                    exemplarstr = _compose_exemplar_string(metric, s, s.exemplar, escaping)
                 else:
                     exemplarstr = ''
                 timestamp = ''
@@ -139,7 +167,7 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
                     
                     if s.native_histogram.nh_exemplars:
                         for nh_ex in s.native_histogram.nh_exemplars:
-                            nh_exemplarstr = _compose_exemplar_string(metric, s, nh_ex)
+                            nh_exemplarstr = _compose_exemplar_string(metric, s, nh_ex, escaping)
                             exemplarstr += nh_exemplarstr
 
                 value = ''
@@ -149,7 +177,7 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
                     value = floatToGoString(s.value)
                 if (escaping != ALLOWUTF8) or _is_valid_legacy_metric_name(s.name):
                     output.append('{}{} {}{}{}\n'.format(
-                        escape_metric_name(s.name, escaping),
+                        _escape_sample_name(s.name, mname, metric.type, escaping),
                         labelstr,
                         value,
                         timestamp,
@@ -168,6 +196,99 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
 
     output.append('# EOF\n')
     return ''.join(output).encode('utf-8')
+
+
+# OpenMetrics 2.0 requires the family name to equal the sample name, while
+# metric.name omits the suffix these types add to their samples.
+_FAMILY_NAME_SUFFIXES_2_0 = {'counter': '_total', 'info': '_info'}
+
+
+def _generate_latest_2_0(registry, escaping):
+    """EXPERIMENTAL: targets OpenMetrics 2.0 and may change without notice."""
+    formatters = {
+        'counter': _format_counter_2_0,
+        'gauge': _format_simple_samples_2_0,
+        'summary': _format_summary_2_0,
+        'histogram': _format_histogram_2_0,
+        'gaugehistogram': _format_gaugehistogram_2_0,
+        'unknown': _format_simple_samples_2_0,
+        'info': _format_simple_samples_2_0,
+        'stateset': _format_stateset_2_0,
+    }
+    output = []
+    for metric in registry.collect():
+        try:
+            family_name = metric.name + _FAMILY_NAME_SUFFIXES_2_0.get(metric.type, '')
+            output.append(_format_metadata_2_0(metric, family_name, escaping))
+            output.append(formatters[metric.type](metric, family_name, escaping))
+        except Exception as exception:
+            exception.args = (exception.args or ('',)) + (metric,)
+            raise
+    output.append('# EOF\n')
+    return ''.join(output).encode('utf-8')
+
+
+def _format_metadata_2_0(metric, family_name, escaping):
+    """Formats the TYPE, UNIT and HELP lines, in the order OpenMetrics 2.0 recommends."""
+    escaped_name = escape_metric_name(family_name, escaping)
+    output = [f'# TYPE {escaped_name} {metric.type}\n']
+    if metric.unit:
+        output.append(f'# UNIT {escaped_name} {metric.unit}\n')
+    output.append('# HELP {} {}\n'.format(
+        escaped_name, _escape(metric.documentation, ALLOWUTF8, _is_legacy_labelname_rune)))
+    return ''.join(output)
+
+
+def _format_simple_samples_2_0(metric, family_name, escaping):
+    """Formats the samples of a type that has neither start timestamps nor exemplars.
+
+    OpenMetrics 2.0 only allows exemplars on counters and histograms, and says
+    to drop invalid exemplars rather than fail the exposition, so any exemplar
+    on these samples is left out.
+    """
+    return ''.join(_format_sample_2_0(family_name, s, escaping) for s in metric.samples)
+
+
+def _format_sample_2_0(family_name, sample, escaping):
+    """Formats a sample as ``name{labels} value [timestamp]``, named after its family as OpenMetrics 2.0 requires."""
+    line = f'{_format_name_and_labels_2_0(family_name, sample.labels, escaping)} {floatToGoString(sample.value)}'
+    if sample.timestamp is not None:
+        line += f' {sample.timestamp}'
+    return line + '\n'
+
+
+def _format_name_and_labels_2_0(name, labels, escaping):
+    """Formats ``name{labels}``, or ``{"name",labels}`` when the name has to be quoted."""
+    escaped_name = escape_metric_name(name, escaping)
+    items = [
+        '{}="{}"'.format(escape_label_name(k, escaping), _escape(v, ALLOWUTF8, _is_legacy_labelname_rune))
+        for k, v in sorted(labels.items())
+    ]
+    if escaped_name.startswith('"'):
+        return '{' + ','.join([escaped_name] + items) + '}'
+    if items:
+        return escaped_name + '{' + ','.join(items) + '}'
+    return escaped_name
+
+
+def _format_counter_2_0(metric, family_name, escaping):
+    raise NotImplementedError('OpenMetrics 2.0 does not support counter metrics yet')
+
+
+def _format_summary_2_0(metric, family_name, escaping):
+    raise NotImplementedError('OpenMetrics 2.0 does not support summary metrics yet')
+
+
+def _format_histogram_2_0(metric, family_name, escaping):
+    raise NotImplementedError('OpenMetrics 2.0 does not support histogram metrics yet')
+
+
+def _format_gaugehistogram_2_0(metric, family_name, escaping):
+    raise NotImplementedError('OpenMetrics 2.0 does not support gaugehistogram metrics yet')
+
+
+def _format_stateset_2_0(metric, family_name, escaping):
+    raise NotImplementedError('OpenMetrics 2.0 does not support stateset metrics yet')
 
 
 def escape_metric_name(s: str, escaping: str = UNDERSCORES) -> str:
@@ -191,6 +312,23 @@ def escape_metric_name(s: str, escaping: str = UNDERSCORES) -> str:
             return s
         return _escape(s, escaping, _is_legacy_metric_rune)
     return s
+
+
+# Metric types whose samples append a suffix such as _bucket to the metric name.
+_SUFFIXED_SAMPLE_TYPES = ('histogram', 'gaugehistogram', 'summary', 'counter', 'info')
+
+
+def _escape_sample_name(name: str, metric_name: str, metric_type: str, escaping: str) -> str:
+    """Escapes a sample name, keeping the OpenMetrics suffix as is.
+
+    Only the metric name is escaped, as in the Go client, so that under the
+    DOTS and VALUES schemes the samples still belong to the metric named in
+    # TYPE: my_metric_bucket becomes my__metric_bucket, not my__metric__bucket.
+    """
+    if (escaping != ALLOWUTF8 and metric_type in _SUFFIXED_SAMPLE_TYPES
+            and name != metric_name and name.startswith(metric_name)):
+        return escape_metric_name(metric_name, escaping) + name[len(metric_name):]
+    return escape_metric_name(name, escaping)
 
 
 def escape_label_name(s: str, escaping: str = UNDERSCORES) -> str:
