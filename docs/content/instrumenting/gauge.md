@@ -116,6 +116,9 @@ print(t.duration) # observed time in seconds.
 
 ### `set_function(f)`
 
+This method is unsupported in [multiprocess mode](../../multiprocess/).
+The multiprocess collector reads gauge values from files and never calls the callback.
+
 Bind a callback function that returns the gauge value. The function is called
 each time the metric is scraped. All other methods become no-ops after calling
 this.
