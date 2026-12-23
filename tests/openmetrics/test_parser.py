@@ -302,6 +302,34 @@ hist_w_labels{foo="bar",baz="qux"} {count:24,sum:100,schema:0,zero_threshold:0.0
         hfm.add_sample("hist.w.labels", {"foo": "bar", "baz": "qux"}, None, None, None, NativeHistogram(24, 100, 0, 0.001, 4, (BucketSpan(0, 2), BucketSpan(1, 2)), (BucketSpan(0, 2), BucketSpan(1, 2)), (2, 1, -3, 3), (2, 1, -2, 3)))
         self.assertEqual([hfm], families)
 
+    def test_native_histogram_timestamps(self):
+        families = text_string_to_metric_families("""# TYPE nh histogram
+# HELP nh nh
+nh {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,positive_spans:[0:2,1:2],negative_spans:[0:2,1:2],positive_deltas:[2,1,-3,3],negative_deltas:[2,1,-2,3]} 123.456
+nh{a="} 7"} {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,positive_spans:[0:2,1:2],negative_spans:[0:2,1:2],positive_deltas:[2,1,-3,3],negative_deltas:[2,1,-2,3]} 123.456
+# TYPE nh2 histogram
+# HELP nh2 nh2
+{"nh2"} {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,positive_spans:[0:2,1:2],negative_spans:[0:2,1:2],positive_deltas:[2,1,-3,3],negative_deltas:[2,1,-2,3]} 5 # {trace_id="a"} 0.67 4
+nh2{a="b"} {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,positive_spans:[0:2,1:2],negative_spans:[0:2,1:2],positive_deltas:[2,1,-3,3],negative_deltas:[2,1,-2,3]} # {trace_id="a"} 0.67 4
+# TYPE nh3 histogram
+# HELP nh3 nh3
+nh3 {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,positive_spans:[0:2,1:2],negative_spans:[0:2,1:2],positive_deltas:[2,1,-3,3],negative_deltas:[2,1,-2,3]} 5 # {summary="count:7,region:west"} 0.67 4
+nh3{a="b"} {count:24,sum:100,schema:0,zero_threshold:0.001,zero_count:4,positive_spans:[0:2,1:2],negative_spans:[0:2,1:2],positive_deltas:[2,1,-3,3],negative_deltas:[2,1,-2,3]} # {summary="count:7,region:west"} 0.67 4
+# EOF
+""")
+        value = NativeHistogram(24, 100, 0, 0.001, 4, (BucketSpan(0, 2), BucketSpan(1, 2)), (BucketSpan(0, 2), BucketSpan(1, 2)), (2, 1, -3, 3), (2, 1, -2, 3))
+        nh = HistogramMetricFamily("nh", "nh")
+        nh.add_sample("nh", None, None, Timestamp(123, 456000000), None, value)
+        nh.add_sample("nh", {"a": "} 7"}, None, Timestamp(123, 456000000), None, value)
+        nh2 = HistogramMetricFamily("nh2", "nh2")
+        nh2.add_sample("nh2", None, None, Timestamp(5, 0), None, value)
+        nh2.add_sample("nh2", {"a": "b"}, None, None, None, value)
+        # The labels of an exemplar are not part of the value.
+        nh3 = HistogramMetricFamily("nh3", "nh3")
+        nh3.add_sample("nh3", None, None, Timestamp(5, 0), None, value)
+        nh3.add_sample("nh3", {"a": "b"}, None, None, None, value)
+        self.assertEqual([nh, nh2, nh3], list(families))
+
     def test_native_histogram_with_classic_histogram(self):
         families = text_string_to_metric_families("""# TYPE hist_w_classic histogram
 # HELP hist_w_classic Is a basic example of a native histogram coexisting with a classic histogram
@@ -1008,6 +1036,12 @@ bar_bucket{a="c",le="+Inf"} 0.0
             # Only the first span can have a negative offset.
             ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0,positive_spans:[0:1,-1:1],positive_deltas:[1,0]}\n# EOF\n'),
             ('# TYPE nh histogram\nnh {count:2,sum:-1,schema:0,zero_threshold:0.001,zero_count:0,negative_spans:[-1:1,-1:1],negative_deltas:[1,0]}\n# EOF\n'),
+            # Bad native histogram timestamps.
+            ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0}123\n# EOF\n'),
+            ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0} \n# EOF\n'),
+            ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0} foo\n# EOF\n'),
+            ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0} 1 2\n# EOF\n'),
+            ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0} NaN\n# EOF\n'),
 
         ]:
             with self.assertRaises(ValueError, msg=case):
