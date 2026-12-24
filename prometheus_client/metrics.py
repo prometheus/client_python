@@ -129,6 +129,7 @@ class MetricWrapperBase(Collector):
             # Prepare the fields needed for child metrics.
             self._lock = Lock()
             self._metrics: Dict[Sequence[str], T] = {}
+            self._labelnames_set = frozenset(self._labelnames)
 
         if self._is_observable():
             self._metric_init()
@@ -173,14 +174,15 @@ class MetricWrapperBase(Collector):
         if labelvalues and labelkwargs:
             raise ValueError("Can't pass both *args and **kwargs")
 
+        # tuple([...]) is cheaper than tuple(<generator>) on this hot path.
         if labelkwargs:
-            if sorted(labelkwargs) != sorted(self._labelnames):
+            if labelkwargs.keys() != self._labelnames_set:
                 raise ValueError('Incorrect label names')
-            str_labelvalues = tuple(str(labelkwargs[l]) for l in self._labelnames)
+            str_labelvalues = tuple([str(labelkwargs[l]) for l in self._labelnames])
         else:
             if len(labelvalues) != len(self._labelnames):
                 raise ValueError('Incorrect label count')
-            str_labelvalues = tuple(str(l) for l in labelvalues)
+            str_labelvalues = tuple([str(l) for l in labelvalues])
 
         # Lock-free fast path for existing children; a miss re-checks under the lock.
         try:
