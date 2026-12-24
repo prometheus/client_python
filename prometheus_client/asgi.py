@@ -1,3 +1,5 @@
+import asyncio
+from functools import partial
 from typing import Callable
 from urllib.parse import parse_qs
 
@@ -23,7 +25,7 @@ class _ASGIApp:
         await self._app(scope, receive, send)
 
 
-def make_asgi_app(registry: Collector = REGISTRY, disable_compression: bool = False) -> Callable:
+def make_asgi_app(registry: Collector = REGISTRY, disable_compression: bool = False, collect_in_thread: bool = False) -> Callable:
     """Create a ASGI app which serves the metrics from a registry."""
 
     async def prometheus_app(scope, receive, send):
@@ -39,7 +41,12 @@ def make_asgi_app(registry: Collector = REGISTRY, disable_compression: bool = Fa
             if name.decode("utf8").lower() == 'accept-encoding'
         ])
         # Bake output
-        status, headers, output = _bake_output(registry, accept_header, accept_encoding_header, params, disable_compression)
+        func = partial(_bake_output, registry, accept_header, accept_encoding_header, params, disable_compression)
+        if collect_in_thread:
+            status, headers, output = await asyncio.to_thread(func)
+        else:
+            status, headers, output = func()
+
         formatted_headers = []
         for header in headers:
             formatted_headers.append(tuple(x.encode('utf8') for x in header))
