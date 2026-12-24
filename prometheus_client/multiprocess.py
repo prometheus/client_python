@@ -176,7 +176,7 @@ class MultiProcessCollector:
         # Only read files written by this library, so other .db files in the
         # directory (for example a SQLite database) are not parsed as metrics.
         files = [
-            f for f in glob.glob(os.path.join(self._path, '*.db'))
+            f for f in glob.glob(os.path.join(glob.escape(self._path), '*.db'))
             if _MULTIPROC_FILE_RE.fullmatch(os.path.basename(f))
         ]
         return self.merge(files, accumulate=True)
@@ -192,5 +192,5 @@ def mark_process_dead(pid, path=None):
     if not path:
         return
     for mode in _LIVE_GAUGE_MULTIPROCESS_MODES:
-        for f in glob.glob(os.path.join(path, f'gauge_{mode}_{pid}.db')):
+        for f in glob.glob(os.path.join(glob.escape(path), f'gauge_{mode}_{pid}.db')):
             os.remove(f)
