@@ -42,6 +42,7 @@ def make_asgi_app(registry: Collector = REGISTRY, disable_compression: bool = Fa
         ])
         # Bake output
         func = partial(_bake_output, registry, accept_header, accept_encoding_header, params, disable_compression)
+
         if collect_in_thread:
             status, headers, output = await asyncio.to_thread(func)
         else:
