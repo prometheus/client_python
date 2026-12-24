@@ -171,6 +171,22 @@ class TestMultiProcess(unittest.TestCase):
         self.assertEqual(None, self.registry.get_sample_value('g', {'pid': '123'}))
         self.assertEqual(2, self.registry.get_sample_value('g', {'pid': '456'}))
 
+    def test_path_with_glob_characters(self):
+        path = os.path.join(self.tempdir, 'app[1]')
+        os.mkdir(path)
+        os.environ['PROMETHEUS_MULTIPROC_DIR'] = path
+        values.ValueClass = MultiProcessValue(lambda: 123)
+        registry = CollectorRegistry()
+        MultiProcessCollector(registry)
+        Counter('c', 'help', registry=None).inc(1)
+        Gauge('g', 'help', registry=None, multiprocess_mode='liveall').set(2)
+        self.assertEqual(1, registry.get_sample_value('c_total'))
+        self.assertEqual(2, registry.get_sample_value('g', {'pid': '123'}))
+        values.close_all_multiprocess_files()
+        mark_process_dead(123)
+        self.assertEqual(1, registry.get_sample_value('c_total'))
+        self.assertEqual(None, registry.get_sample_value('g', {'pid': '123'}))
+
     def test_gauge_min(self):
         g1 = Gauge('g', 'help', registry=None, multiprocess_mode='min')
         values.ValueClass = MultiProcessValue(lambda: 456)
