@@ -52,6 +52,11 @@ into a generator, which the registry iterates lazily without building an interme
 list first. Each scrape calls `collect()` fresh, so no state carries over between
 scrapes.
 
+If `collect()` is slow, for example because it queries another system, and you serve
+metrics with `make_asgi_app`, pass `collect_in_thread=True` so that it does not block the
+event loop. `collect()` then runs in a separate thread, so it must be thread-safe. See
+[ASGI](../../exporting/http/asgi/).
+
 ### `describe()`
 
 Returns an iterable of metric family objects used only to determine the metric

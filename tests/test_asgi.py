@@ -1,9 +1,11 @@
 import asyncio
 import gzip
 import inspect
+import time
 from unittest import skipUnless, TestCase
 
 from asgiref.testing import ApplicationCommunicator
+from freezegun import freeze_time
 
 from prometheus_client import CollectorRegistry, Counter, make_asgi_app
 from prometheus_client.exposition import CONTENT_TYPE_PLAIN_0_0_4
@@ -50,7 +52,7 @@ class ASGITest(TestCase):
                 self.communicator.wait()
             )
         self.loop.close()
-            
+
     def seed_app(self, app):
         async def _init():
             self.communicator = ApplicationCommunicator(app, self.scope)
@@ -184,6 +186,43 @@ class ASGITest(TestCase):
         # Assert outputs are not compressed.
         outputs = self.get_all_output()
         self.assert_outputs(outputs, metric_name, help_text, increments, compressed=False)
+
+    def test_collect_in_thread(self):
+        finished = []
+
+        class SleepCollector:
+            def __init__(self, name, delay):
+                self.name = name
+                self.deadline = time.time() + delay
+
+            def collect(self):
+                for _ in range(1000):
+                    if time.time() >= self.deadline:
+                        break
+                    time.sleep(0.001)
+                finished.append(self.name)
+                return []
+
+        with freeze_time(real_asyncio=True) as frozen_time:
+            communicators = []
+            for name, delay in (("slowest", 100), ("slow", 10), ("fast", 0)):
+                registry = CollectorRegistry()
+                registry.register(SleepCollector(name, delay))
+                self.seed_app(make_asgi_app(registry, collect_in_thread=True))
+                self.send_default_request()
+                communicators.append(self.communicator)
+            slowest, slow, fast = communicators
+
+            self.loop.run_until_complete(fast.wait())
+            self.assertEqual(finished, ["fast"])
+
+            frozen_time.tick(10)
+            self.loop.run_until_complete(slow.wait())
+            self.assertEqual(finished, ["fast", "slow"])
+
+            frozen_time.tick(90)
+            self.loop.run_until_complete(slowest.wait())
+            self.assertEqual(finished, ["fast", "slow", "slowest"])
 
     def test_openmetrics_encoding(self):
         """Response content type is application/openmetrics-text when appropriate Accept header is in request"""

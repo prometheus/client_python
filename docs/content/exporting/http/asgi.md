@@ -21,3 +21,15 @@ and compress the response if such a header is present. This behaviour can be dis
 ```python
 app = make_asgi_app(disable_compression=True)
 ```
+
+By default, metrics are collected on the event loop, so a slow collector blocks other requests
+until it finishes. To collect metrics in a separate thread instead, pass `collect_in_thread=True`
+when creating the app, like this:
+
+```python
+app = make_asgi_app(collect_in_thread=True)
+```
+
+Collectors within a registry still run one after another. Custom collectors must be safe to call
+from a thread other than the one running the event loop, and concurrent scrapes may call them at
+the same time.
