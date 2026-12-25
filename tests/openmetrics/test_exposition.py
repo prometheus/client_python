@@ -412,6 +412,78 @@ hh_created 123.456
 # EOF
 """, generate_latest(self.registry, version="2.0.0"))
 
+    def test_histogram_nan_sum(self) -> None:
+        s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)
+        s.observe(float('nan'))
+        # A Sum is counter-like in OpenMetrics 1.0, so a NaN Sum is not written
+        # out, and neither is the Count that only accompanies a Sum.
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 0.0
+hh_bucket{le="1.0"} 0.0
+hh_bucket{le="+Inf"} 1.0
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 0.0
+hh_bucket{le="1.0"} 0.0
+hh_bucket{le="+Inf"} 1.0
+hh_count 1.0
+hh_sum NaN
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="2.0.0"))
+
+    def test_histogram_negative_sum(self) -> None:
+        s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)
+        s.observe(-0.5)
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 1.0
+hh_bucket{le="1.0"} 1.0
+hh_bucket{le="+Inf"} 1.0
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 1.0
+hh_bucket{le="1.0"} 1.0
+hh_bucket{le="+Inf"} 1.0
+hh_count 1.0
+hh_sum -0.5
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="2.0.0"))
+
+    def test_summary_nan_sum(self) -> None:
+        s = Summary('ss', 'A summary', registry=self.registry)
+        s.observe(float('nan'))
+        self.assertEqual(b"""# HELP ss A summary
+# TYPE ss summary
+ss_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+
+    def test_summary_negative_sum(self) -> None:
+        s = Summary('ss', 'A summary', registry=self.registry)
+        s.observe(-1)
+        self.assertEqual(b"""# HELP ss A summary
+# TYPE ss summary
+ss_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+
     def test_histogram_negative_buckets_one_labelset(self) -> None:
         hfm = HistogramMetricFamily("hh", "A histogram")
         hfm.add_sample("hh_bucket", {"l": "neg", "le": "-1.0"}, 0.0, None, None, None)
@@ -547,6 +619,28 @@ gh_gcount 5.0
 gh_gsum -7.0
 # EOF
 """, generate_latest(self.registry, version="1.0.0"))
+
+    def test_gaugehistogram_nan_gsum(self) -> None:
+        self.custom_collector(
+            GaugeHistogramMetricFamily('gh', 'help', buckets=[('+Inf', 5)], gsum_value=float('nan')))
+        self.assertEqual(b"""# HELP gh help
+# TYPE gh gaugehistogram
+gh_bucket{le="+Inf"} 5.0
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+
+    def test_gaugehistogram_negative_gsum_without_negative_buckets(self) -> None:
+        self.custom_collector(
+            GaugeHistogramMetricFamily('gh', 'help', buckets=[('+Inf', 5)], gsum_value=-7))
+        self.assertEqual(b"""# HELP gh help
+# TYPE gh gaugehistogram
+gh_bucket{le="+Inf"} 5.0
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
 
     def test_info(self) -> None:
         i = Info('ii', 'A info', ['a', 'b'], registry=self.registry)
