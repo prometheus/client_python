@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 from io import StringIO
+import math
 from sys import maxunicode
 from typing import Callable
 
@@ -85,15 +86,30 @@ def _generate_latest_1_0(registry, escaping, version):
             if metric.unit:
                 output.append(f'# UNIT {escape_metric_name(mname, escaping)} {metric.unit}\n')
             # OpenMetrics 1.0 doesn't allow _sum on a histogram with negative
-            # buckets, and only allows _count when there's a _sum.
-            negative_bucket_labels = set()
-            if metric.type == 'histogram' and parse_version(version) < (2, 0, 0):
+            # buckets, and only allows _count when there's a _sum. A Sum is
+            # counter-like, so it must not be NaN or negative either, and a
+            # GaugeHistogram's Gsum must not be NaN, nor negative without a
+            # negative bucket bound to explain it. A MetricPoint whose Sum cannot
+            # be written out loses the Count that has to accompany it.
+            omitted_sum_labels = set()
+            negative_bound_labels = set()
+            if parse_version(version) < (2, 0, 0):
                 for s in metric.samples:
                     if s.name == mname + '_bucket' and _is_negative_bound(s.labels.get('le')):
-                        negative_bucket_labels.add(frozenset((k, v) for k, v in s.labels.items() if k != 'le'))
+                        negative_bound_labels.add(frozenset((k, v) for k, v in s.labels.items() if k != 'le'))
+                for s in metric.samples:
+                    labels = frozenset(s.labels.items())
+                    if s.name == mname + '_sum' and (math.isnan(s.value) or s.value < 0):
+                        omitted_sum_labels.add(labels)
+                    elif s.name == mname + '_gsum' and (
+                            math.isnan(s.value) or (s.value < 0 and labels not in negative_bound_labels)):
+                        omitted_sum_labels.add(labels)
+                if metric.type == 'histogram':
+                    omitted_sum_labels |= negative_bound_labels
             for s in metric.samples:
-                if (negative_bucket_labels and s.name in (mname + '_sum', mname + '_count')
-                        and frozenset(s.labels.items()) in negative_bucket_labels):
+                if (omitted_sum_labels
+                        and s.name in (mname + '_sum', mname + '_count', mname + '_gsum', mname + '_gcount')
+                        and frozenset(s.labels.items()) in omitted_sum_labels):
                     continue
                 if escaping == ALLOWUTF8 and not _is_valid_legacy_metric_name(s.name):
                     labelstr = escape_metric_name(s.name, escaping)
