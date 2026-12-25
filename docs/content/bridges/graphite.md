@@ -51,8 +51,9 @@ Collects metrics from the registry and pushes them once over TCP in Graphite pla
 
 ### `GraphiteBridge.start(interval=60.0, prefix='')`
 
-Starts a background daemon thread that calls `push(prefix=prefix)` every `interval` seconds.
-Exceptions raised during a push are logged and pushing continues on subsequent intervals.
+Starts a background daemon thread that calls `push(prefix=prefix)` immediately and then every
+`interval` seconds. Exceptions raised during a push are logged and pushing continues on
+subsequent intervals.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
