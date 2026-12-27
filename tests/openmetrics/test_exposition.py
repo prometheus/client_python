@@ -9,7 +9,8 @@ from prometheus_client import (
 )
 from prometheus_client.core import (
     BucketSpan, Exemplar, GaugeHistogramMetricFamily, GaugeMetricFamily,
-    HistogramMetricFamily, NativeHistogram, Timestamp, UnknownMetricFamily,
+    HistogramMetricFamily, NativeHistogram, SummaryMetricFamily, Timestamp,
+    UnknownMetricFamily,
 )
 from prometheus_client.openmetrics.exposition import (
     _generate_latest_2_0, ALLOWUTF8, DOTS, escape_label_name,
@@ -436,6 +437,28 @@ hh_created 123.456
         output = generate_latest(self.registry, version="1.0.0").decode()
         self.assertIn("gh_gsum -2", output)
         self.assertEqual(1, output.count("gh_gsum"))
+
+    def test_histogram_two_points_with_nanosecond_timestamps(self) -> None:
+        # A Timestamp is not hashable, and two instants a nanosecond apart are
+        # not the same point.
+        hfm = HistogramMetricFamily("latency", "seconds")
+        hfm.add_metric([], [("+Inf", 1)], 4, timestamp=Timestamp(1700000000, 1))
+        hfm.add_metric([], [("+Inf", 2)], float("nan"), timestamp=Timestamp(1700000000, 2))
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn("latency_sum 4.0 1700000000.000000001", output)
+        self.assertEqual(1, output.count("latency_sum"))
+
+    def test_summary_with_a_label_named_le(self) -> None:
+        # The bucket label is only dropped for a bucket, so a summary which
+        # carries a label named "le" keeps it and its points stay apart.
+        sfm = SummaryMetricFamily("ss", "A summary", labels=["le"])
+        sfm.add_metric(["a"], 1, 2, timestamp=10)
+        sfm.add_metric(["b"], 1, float("nan"), timestamp=10)
+        self.custom_collector(sfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn('ss_sum{le="a"} 2.0 10', output)
+        self.assertEqual(1, output.count("ss_sum"))
 
     def test_histogram_nan_sum(self) -> None:
         s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)

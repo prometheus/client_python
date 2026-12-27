@@ -5,6 +5,7 @@ import math
 from sys import maxunicode
 from typing import Callable
 
+from ..samples import Timestamp
 from ..utils import floatToGoString, parse_version
 from ..validation import (
     _is_valid_legacy_labelname, _is_valid_legacy_metric_name,
@@ -78,10 +79,27 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
 def _point_key(sample):
     """Identify a point of a series by its labels and its timestamp.
 
-    The bucket label is left out, so a sum and its buckets of the same point
-    compare equal.
+    The bucket label is left out of a bucket, so a point's Sum and its buckets
+    compare equal. It is only left out for a bucket, so a metric which carries
+    a label named "le" keeps it.
     """
-    return (frozenset((k, v) for k, v in sample.labels.items() if k != 'le'), sample.timestamp)
+    labels = sample.labels.items()
+    if sample.name.endswith('_bucket'):
+        labels = [(k, v) for k, v in labels if k != 'le']
+    return (frozenset(labels), _timestamp_key(sample.timestamp))
+
+
+def _timestamp_key(timestamp):
+    """Return a hashable form of a timestamp which keeps it exact.
+
+    A Timestamp is not hashable, and turning it into a float would collapse two
+    instants which differ only in their nanoseconds.
+    """
+    if timestamp is None:
+        return None
+    if isinstance(timestamp, Timestamp):
+        return (timestamp.sec, timestamp.nsec)
+    return timestamp
 
 
 def _generate_latest_1_0(registry, escaping, version):
