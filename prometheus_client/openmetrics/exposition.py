@@ -101,7 +101,9 @@ def _timestamp_key(timestamp):
         return None
     if isinstance(timestamp, Timestamp):
         return Fraction(timestamp.sec * 10**9 + timestamp.nsec, 10**9)
-    return Fraction(timestamp)
+    # The exported value is the decimal text, so the key has to be that same
+    # decimal rather than the binary approximation of the float.
+    return Fraction(str(timestamp))
 
 
 def _generate_latest_1_0(registry, escaping, version):
