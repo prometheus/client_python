@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 
+from fractions import Fraction
 from io import StringIO
 import math
 from sys import maxunicode
@@ -93,13 +94,14 @@ def _timestamp_key(timestamp):
     """Return a hashable form of a timestamp which keeps it exact.
 
     A Timestamp is not hashable, and turning it into a float would collapse two
-    instants which differ only in their nanoseconds.
+    instants which differ only in their nanoseconds. A Fraction keeps the exact
+    value, and makes a float and a Timestamp of the same instant compare equal.
     """
     if timestamp is None:
         return None
     if isinstance(timestamp, Timestamp):
-        return (timestamp.sec, timestamp.nsec)
-    return timestamp
+        return Fraction(timestamp.sec * 10**9 + timestamp.nsec, 10**9)
+    return Fraction(timestamp)
 
 
 def _generate_latest_1_0(registry, escaping, version):

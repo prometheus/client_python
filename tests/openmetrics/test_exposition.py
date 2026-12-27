@@ -460,6 +460,19 @@ hh_created 123.456
         self.assertIn('ss_sum{le="a"} 2.0 10', output)
         self.assertEqual(1, output.count("ss_sum"))
 
+    def test_histogram_point_with_mixed_timestamp_types(self) -> None:
+        # 10.0 and Timestamp(10, 0) are the same instant, so a Count must not
+        # survive without the Sum it has to accompany.
+        hfm = HistogramMetricFamily("latency", "seconds")
+        hfm.add_sample("latency_bucket", {"le": "+Inf"}, 1, 10.0)
+        hfm.add_sample("latency_count", {}, 1, 10.0)
+        hfm.add_sample("latency_sum", {}, float("nan"), Timestamp(10, 0))
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertNotIn("latency_count", output)
+        self.assertNotIn("latency_sum", output)
+        list(text_string_to_metric_families(output))
+
     def test_histogram_nan_sum(self) -> None:
         s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)
         s.observe(float('nan'))
