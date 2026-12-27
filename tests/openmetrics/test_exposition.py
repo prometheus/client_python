@@ -412,6 +412,31 @@ hh_created 123.456
 # EOF
 """, generate_latest(self.registry, version="2.0.0"))
 
+    def test_histogram_two_points_of_one_series(self) -> None:
+        # A custom collector can return two points of the same series in one
+        # scrape. The point which can be written out must keep its Sum and
+        # Count, even though the other point's Sum cannot be written out.
+        hfm = HistogramMetricFamily("latency", "seconds")
+        hfm.add_metric([], [("+Inf", 1)], 4, timestamp=10)
+        hfm.add_metric([], [("+Inf", 2)], float("nan"), timestamp=11)
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn("latency_sum 4.0 10", output)
+        self.assertIn("latency_count 1.0 10", output)
+        self.assertEqual(1, output.count("latency_sum"))
+        self.assertNotIn("latency_sum NaN", output)
+
+    def test_gauge_histogram_two_points_of_one_series(self) -> None:
+        # A negative bucket on one point must not allow a negative Gsum on
+        # another point of the same series which has no negative bound.
+        hfm = GaugeHistogramMetricFamily("gh", "A gauge histogram")
+        hfm.add_metric([], [("+Inf", 1)], -1, timestamp=10)
+        hfm.add_metric([], [("-1", 2), ("+Inf", 2)], -2, timestamp=11)
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn("gh_gsum -2", output)
+        self.assertEqual(1, output.count("gh_gsum"))
+
     def test_histogram_nan_sum(self) -> None:
         s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)
         s.observe(float('nan'))

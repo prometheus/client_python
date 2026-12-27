@@ -75,6 +75,15 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
     return _generate_latest_1_0(registry, escaping, version)
 
 
+def _point_key(sample):
+    """Identify a point of a series by its labels and its timestamp.
+
+    The bucket label is left out, so a sum and its buckets of the same point
+    compare equal.
+    """
+    return (frozenset((k, v) for k, v in sample.labels.items() if k != 'le'), sample.timestamp)
+
+
 def _generate_latest_1_0(registry, escaping, version):
     output = []
     for metric in registry.collect():
@@ -91,25 +100,29 @@ def _generate_latest_1_0(registry, escaping, version):
             # GaugeHistogram's Gsum must not be NaN, nor negative without a
             # negative bucket bound to explain it. A MetricPoint whose Sum cannot
             # be written out loses the Count that has to accompany it.
-            omitted_sum_labels = set()
-            negative_bound_labels = set()
+            # The sets hold points, not just labels: a custom collector can
+            # return two points of the same series in one scrape, and the one
+            # which can be written out must not be dropped because the other
+            # cannot.
+            omitted_sum_points = set()
+            negative_bound_points = set()
             if parse_version(version) < (2, 0, 0):
                 for s in metric.samples:
                     if s.name == mname + '_bucket' and _is_negative_bound(s.labels.get('le')):
-                        negative_bound_labels.add(frozenset((k, v) for k, v in s.labels.items() if k != 'le'))
+                        negative_bound_points.add(_point_key(s))
                 for s in metric.samples:
-                    labels = frozenset(s.labels.items())
+                    key = _point_key(s)
                     if s.name == mname + '_sum' and (math.isnan(s.value) or s.value < 0):
-                        omitted_sum_labels.add(labels)
+                        omitted_sum_points.add(key)
                     elif s.name == mname + '_gsum' and (
-                            math.isnan(s.value) or (s.value < 0 and labels not in negative_bound_labels)):
-                        omitted_sum_labels.add(labels)
+                            math.isnan(s.value) or (s.value < 0 and key not in negative_bound_points)):
+                        omitted_sum_points.add(key)
                 if metric.type == 'histogram':
-                    omitted_sum_labels |= negative_bound_labels
+                    omitted_sum_points |= negative_bound_points
             for s in metric.samples:
-                if (omitted_sum_labels
+                if (omitted_sum_points
                         and s.name in (mname + '_sum', mname + '_count', mname + '_gsum', mname + '_gcount')
-                        and frozenset(s.labels.items()) in omitted_sum_labels):
+                        and _point_key(s) in omitted_sum_points):
                     continue
                 if escaping == ALLOWUTF8 and not _is_valid_legacy_metric_name(s.name):
                     labelstr = escape_metric_name(s.name, escaping)
