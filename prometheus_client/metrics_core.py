@@ -369,13 +369,20 @@ class InfoMetricFamily(Metric):
         Args:
           labels: A list of label values
           value: A dict of labels
+
+        Raises:
+          ValueError: If a declared label name has no value.
         """
         if value is None:
             value = {}
         label_values = tuple(str(l) for l in labels)
+        merged = dict(dict(zip(self._labelnames, label_values)), **{k: str(v) for k, v in value.items()})
+        missing = [n for n in self._labelnames if n not in merged]
+        if missing:
+            raise ValueError('Missing values for label(s): {}.'.format(', '.join(missing)))
         self.samples.append(Sample(
             self.name + '_info',
-            dict(dict(zip(self._labelnames, label_values)), **{k: str(v) for k, v in value.items()}),
+            merged,
             1,
             timestamp,
         ))
