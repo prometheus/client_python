@@ -265,6 +265,16 @@ class TestMultiProcess(unittest.TestCase):
         mark_process_dead(123, os.environ['PROMETHEUS_MULTIPROC_DIR'])
         self.assertEqual(2, self.registry.get_sample_value('g'))
 
+    def test_gauge_mostrecent_never_set(self):
+        # A child created but never set() has a stored timestamp of 0. It must
+        # still be reported as 0, like every other gauge mode, rather than
+        # dropped from collection because 0 is not strictly greater than the
+        # default timestamp of 0.
+        Gauge('g', 'help', registry=None, multiprocess_mode='mostrecent')
+        values.ValueClass = MultiProcessValue(lambda: 456)
+        Gauge('g', 'help', registry=None, multiprocess_mode='mostrecent')
+        self.assertEqual(0, self.registry.get_sample_value('g'))
+
     def test_namespace_subsystem(self):
         c1 = Counter('c', 'help', registry=None, namespace='ns', subsystem='ss')
         c1.inc(1)
@@ -543,6 +553,28 @@ class TestMultiProcess(unittest.TestCase):
         open(os.path.join(self.tempdir, 'counter_9999999.db'), 'wb').close()
 
         self.assertEqual(1, self.registry.get_sample_value('c_total'))
+
+    def test_collect_ignores_foreign_db_files(self):
+        pid = 0
+        values.ValueClass = MultiProcessValue(lambda: pid)
+        c = Counter('c', 'help', registry=None)
+        g = Gauge('g', 'help', registry=None, multiprocess_mode='livesum')
+        c.inc(1)
+        g.set(2)
+        # Process identifiers do not have to be integers.
+        pid = 'worker_1'
+        c.inc(1)
+        g.set(3)
+
+        # Other .db files in the directory, some named like metric files.
+        # None of them can be parsed as a metric file.
+        sqlite_header = b'SQLite format 3\x00' + b'\x00' * 4080
+        for name in ('app.db', 'cache_0.db', 'counter.db', 'gauge_unknown_0.db'):
+            with open(os.path.join(self.tempdir, name), 'wb') as f:
+                f.write(sqlite_header)
+
+        self.assertEqual(2, self.registry.get_sample_value('c_total'))
+        self.assertEqual(5, self.registry.get_sample_value('g'))
 
     def test_remove_clear_warning(self):
         os.environ['PROMETHEUS_MULTIPROC_DIR'] = self.tempdir

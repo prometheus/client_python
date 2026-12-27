@@ -266,6 +266,18 @@ nhsp {count:4,sum:6,schema:3,zero_threshold:2.938735877055719e-39,zero_count:1,p
         hfm.add_sample("nhsp", None, None, None, None, NativeHistogram(4, 6, 3, 2.938735877055719e-39, 1, (BucketSpan(0, 1), BucketSpan(7, 1), BucketSpan(4, 1)), None, (1, 0, 0), None))
         self.assertEqual([hfm], families)
 
+    def test_native_histogram_negative_span_offsets(self):
+        families = text_string_to_metric_families("""# TYPE nhneg histogram
+# HELP nhneg Is a native histogram whose first spans start at negative bucket indexes
+nhneg {count:5,sum:-1.5,schema:0,zero_threshold:0.001,zero_count:0,positive_spans:[-2:2],negative_spans:[-1:1,2:1],positive_deltas:[1,1],negative_deltas:[1,0]}
+# EOF
+""")
+        families = list(families)
+
+        hfm = HistogramMetricFamily("nhneg", "Is a native histogram whose first spans start at negative bucket indexes")
+        hfm.add_sample("nhneg", None, None, None, None, NativeHistogram(5, -1.5, 0, 0.001, 0, (BucketSpan(-2, 2),), (BucketSpan(-1, 1), BucketSpan(2, 1)), (1, 1), (1, 0)))
+        self.assertEqual([hfm], families)
+
     def test_native_histogram_with_labels(self):
         families = text_string_to_metric_families("""# TYPE hist_w_labels histogram
 # HELP hist_w_labels Is a basic example of a native histogram with labels
@@ -664,6 +676,31 @@ b_total 2 1234567890
         b.add_metric([], 2, timestamp=Timestamp(1234567890, 0))
         self.assertEqual([a, b], list(families))
 
+    def test_exponent_timestamps(self):
+        families = text_string_to_metric_families("""# TYPE a counter
+# HELP a help
+a_total{foo="1"} 1 1.704067200123e9
+a_total{foo="2"} 1 1.123456789e3
+a_total{foo="3"} 1 -1.704067200123e9
+a_total{foo="4"} 1 0 # {a="b"} 0.5 1.2345e3
+# EOF
+""")
+        a = CounterMetricFamily("a", "help", labels=["foo"])
+        a.add_metric(["1"], 1, timestamp=1704067200.123)
+        a.add_metric(["2"], 1, timestamp=1123.456789)
+        a.add_metric(["3"], 1, timestamp=-1704067200.123)
+        a.add_metric(["4"], 1, timestamp=Timestamp(0, 0))
+        a.samples[-1] = a.samples[-1]._replace(exemplar=Exemplar({"a": "b"}, 0.5, 1234.5))
+        self.assertEqual([a], list(families))
+
+    def test_invalid_timestamp_after_nanoseconds(self):
+        with self.assertRaises(ValueError):
+            list(text_string_to_metric_families("""# TYPE a counter
+# HELP a help
+a_total 1 1.123456789garbage
+# EOF
+"""))
+
     def test_hash_in_label_value(self):
         families = text_string_to_metric_families("""# TYPE a counter
 # HELP a help
@@ -799,6 +836,7 @@ bar_bucket{a="c",le="+Inf"} 0.0
             ('a{a=" # "}1\n# EOF\n'),
             ('a{a=" # ",b=}1\n# EOF\n'),
             ('a{a=" # "b}1\n# EOF\n'),
+            ('a{""="1"} 1\n# EOF\n'),
             # Missing value.
             ('a\n# EOF\n'),
             ('a \n# EOF\n'),
@@ -967,6 +1005,9 @@ bar_bucket{a="c",le="+Inf"} 0.0
             # Bad native histograms.
             ('# TYPE nh histogram\nnh {count:24\n# EOF\n'),
             ('# TYPE nh histogram\nnh{} # {count:24\n# EOF\n'),
+            # Only the first span can have a negative offset.
+            ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0,positive_spans:[0:1,-1:1],positive_deltas:[1,0]}\n# EOF\n'),
+            ('# TYPE nh histogram\nnh {count:2,sum:-1,schema:0,zero_threshold:0.001,zero_count:0,negative_spans:[-1:1,-1:1],negative_deltas:[1,0]}\n# EOF\n'),
 
         ]:
             with self.assertRaises(ValueError, msg=case):

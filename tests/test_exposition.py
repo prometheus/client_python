@@ -1,11 +1,13 @@
 import gzip
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
+import socket
 import ssl
 import threading
 import time
 import unittest
 import urllib
+from wsgiref.simple_server import make_server
 
 import pytest
 
@@ -62,6 +64,34 @@ cc_created 123.456
 # TYPE "utf8.cc_created" gauge
 {"utf8.cc_created"} 123.456
 """, generate_latest(self.registry, openmetrics.ALLOWUTF8))
+
+    def test_histogram_dots_escaping(self):
+        h = Histogram('request_duration.seconds', 'A histogram', buckets=[1.0], registry=self.registry)
+        h.observe(0.5)
+        # Only the metric name is escaped, so the samples keep the _bucket,
+        # _count and _sum suffixes and still belong to the histogram.
+        self.assertEqual(b"""# HELP request__duration_dot_seconds A histogram
+# TYPE request__duration_dot_seconds histogram
+request__duration_dot_seconds_bucket{le="1.0"} 1.0
+request__duration_dot_seconds_bucket{le="+Inf"} 1.0
+request__duration_dot_seconds_count 1.0
+request__duration_dot_seconds_sum 0.5
+# HELP request__duration_dot_seconds__created A histogram
+# TYPE request__duration_dot_seconds__created gauge
+request__duration_dot_seconds__created 123.456
+""", generate_latest(self.registry, openmetrics.DOTS))
+
+    def test_summary_values_escaping(self):
+        s = Summary('rpc.latency', 'A summary', registry=self.registry)
+        s.observe(0.5)
+        self.assertEqual(b"""# HELP U__rpc_2e_latency A summary
+# TYPE U__rpc_2e_latency summary
+U__rpc_2e_latency_count 1.0
+U__rpc_2e_latency_sum 0.5
+# HELP U__rpc_2e_latency__created A summary
+# TYPE U__rpc_2e_latency__created gauge
+U__rpc_2e_latency__created 123.456
+""", generate_latest(self.registry, openmetrics.VALUES))
 
     def test_counter_utf8_escaped_underscores(self):
         c = Counter('utf8.cc', 'A counter', registry=self.registry)
@@ -170,6 +200,19 @@ gh_gcount 5.0
 gh_gsum 7.0
 """, generate_latest(self.registry))
 
+    def test_native_histogram_is_skipped(self):
+        hfm = core.HistogramMetricFamily('nh', 'help', buckets=[('1.0', 4), ('+Inf', 5)], sum_value=7)
+        hfm.add_sample('nh', {}, 0, None, None, core.NativeHistogram(
+            5, 7, 0, 0.001, 0, (core.BucketSpan(0, 1),), None, (5,), None))
+        self.custom_collector(hfm)
+        self.assertEqual(b"""# HELP nh help
+# TYPE nh histogram
+nh_bucket{le="1.0"} 4.0
+nh_bucket{le="+Inf"} 5.0
+nh_count 5.0
+nh_sum 7.0
+""", generate_latest(self.registry))
+
     def test_info(self):
         i = Info('ii', 'A info', ['a', 'b'], registry=self.registry)
         i.labels('c', 'd').info({'foo': 'bar'})
@@ -241,6 +284,7 @@ class TestPushGateway(unittest.TestCase):
     def setUp(self):
         redirect_flag = 'testFlag'
         self.redirect_flag = redirect_flag  # preserve a copy for downstream test assertions
+        self.redirect_status = redirect_status = {'code': 301}
         self.registry = CollectorRegistry()
         self.counter = Gauge('g', 'help', registry=self.registry)
         self.requests = requests = []
@@ -252,7 +296,7 @@ class TestPushGateway(unittest.TestCase):
                 elif 'redirect' in self.requestline and redirect_flag not in self.requestline:
                     # checks for an initial test request with 'redirect' but without the redirect_flag,
                     # and simulates a redirect to a url with the redirect_flag (which will produce a 201)
-                    self.send_response(301)
+                    self.send_response(redirect_status['code'])
                     self.send_header('Location', getattr(self, 'redirect_address', None))
                 else:
                     self.send_response(201)
@@ -435,6 +479,27 @@ class TestPushGateway(unittest.TestCase):
         # ensure the redirect took place at the expected redirect location.
         self.assertEqual(self.requests[1][0].path, "/" + self.redirect_flag)
 
+    def _assert_redirect_forwarded(self, command, body):
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.requests[0][0].command, command)
+        self.assertEqual(self.requests[1][0].command, command)
+        self.assertEqual(self.requests[1][0].path, "/" + self.redirect_flag)
+        self.assertEqual(self.requests[1][1], body)
+
+    def test_push_with_redirect_handler_307(self):
+        self.redirect_status['code'] = 307
+        push_to_gateway(self.address, "my_job_with_redirect", self.registry, handler=passthrough_redirect_handler)
+        self._assert_redirect_forwarded('PUT', b'# HELP g help\n# TYPE g gauge\ng 0.0\n')
+
+    def test_pushadd_with_redirect_handler_308(self):
+        self.redirect_status['code'] = 308
+        pushadd_to_gateway(self.address, "my_job_with_redirect", self.registry, handler=passthrough_redirect_handler)
+        self._assert_redirect_forwarded('POST', b'# HELP g help\n# TYPE g gauge\ng 0.0\n')
+
+    def test_delete_with_redirect_handler(self):
+        delete_from_gateway(self.address, "my_job_with_redirect", handler=passthrough_redirect_handler)
+        self._assert_redirect_forwarded('DELETE', b'')
+
     def test_push_with_trailing_slash(self):
         address = self.address + '/'
         push_to_gateway(address, "my_job_with_trailing_slash", self.registry)
@@ -614,7 +679,7 @@ class TestChooseEncoder(unittest.TestCase):
         generator, content_type = choose_encoder(openmetrics.CONTENT_TYPE_LATEST + '; escaping=dots')
         assert content_type == openmetrics.CONTENT_TYPE_LATEST + '; escaping=dots'
         exp = generator(self.registry).decode('utf-8')
-        self.assertRegex(exp, r'.*\ndotted_dot_counter__total 1.0\n.*')
+        self.assertRegex(exp, r'.*\ndotted_dot_counter_total 1.0\n.*')
         self.assert_is_openmetrics(exp)
 
     def test_prom_latest(self):
@@ -958,6 +1023,43 @@ def test_escape_label_name(scenario):
 
     got = openmetrics.escape_label_name(input, openmetrics.VALUES)
     assert got == scenario["expectedValue"], f"[{scenario['name']}] Value encoding failed"
+
+
+@pytest.mark.parametrize("failure", ["certificate", "client_ca", "wrap_socket"])
+def test_tls_startup_failure_closes_listener(failure, tmp_path, monkeypatch):
+    certs_dir = os.path.join(os.path.dirname(__file__), 'certs')
+    kwargs = {
+        'certfile': os.path.join(certs_dir, 'server-cert.pem'),
+        'keyfile': os.path.join(certs_dir, 'server-key.pem'),
+    }
+    if failure == 'certificate':
+        kwargs['certfile'] = str(tmp_path / 'missing-cert.pem')
+    elif failure == 'client_ca':
+        kwargs['client_cafile'] = str(tmp_path / 'missing-ca.pem')
+    else:
+        kwargs['protocol'] = ssl.PROTOCOL_TLS_CLIENT
+
+    servers = []
+
+    def capture_server(*args, **kwargs):
+        server = make_server(*args, **kwargs)
+        servers.append(server)
+        return server
+
+    monkeypatch.setattr('prometheus_client.exposition.make_server', capture_server)
+    try:
+        error_type = ValueError if failure == 'wrap_socket' else FileNotFoundError
+        with pytest.raises(error_type) as exc_info:
+            start_wsgi_server(0, addr='127.0.0.1', **kwargs)
+        server = servers[0]
+        # Retain the traceback so garbage collection cannot close the listener.
+        assert exc_info.value.__traceback__ is not None
+        assert server.socket.fileno() == -1
+        with socket.socket() as replacement:
+            replacement.bind(server.server_address)
+    finally:
+        for server in servers:
+            server.server_close()
 
 
 if __name__ == '__main__':

@@ -91,6 +91,11 @@ def _parse_timestamp(timestamp):
         try:
             # aaaa.bbbb. Nanosecond resolution supported.
             parts = timestamp.split('.', 1)
+            if len(parts) != 2 or not parts[1].isdigit():
+                # Only fixed-point digits can follow the dot here. A mantissa with
+                # an exponent (1.5e3) or trailing garbage is not a nanosecond
+                # fraction: fall through to the float path, which validates it.
+                raise ValueError(timestamp)
             sec = int(parts[0])
             nsec = int(parts[1][:9].ljust(9, "0"))
             if sec == 0 and parts[0].startswith('-'):
@@ -311,7 +316,7 @@ def _parse_nh_sample(text, suffixes):
 
 def _parse_nh_struct(text):
     pattern = r'(\w+):\s*([^,}]+)'
-    re_spans = re.compile(r'(positive_spans|negative_spans):\[(\d+:\d+(,\d+:\d+)*)\]')
+    re_spans = re.compile(r'(positive_spans|negative_spans):\[(-?\d+:\d+(,-?\d+:\d+)*)\]')
     re_deltas = re.compile(r'(positive_deltas|negative_deltas):\[(-?\d+(?:,-?\d+)*)\]')
 
     items = dict(re.findall(pattern, text))
@@ -364,7 +369,11 @@ def _compose_spans(span_matches, spans_name):
         # Compose a BucketSpan object with the start and end values 
         # and append it to the out_spans list.
         out_spans.append(BucketSpan(start, end))
-        # Convert to tuple
+    # The first offset is the index of the first bucket, which can be negative.
+    # Every later offset is the number of empty buckets since the previous span.
+    if any(span.offset < 0 for span in out_spans[1:]):
+        raise ValueError(f"Only the first span in {spans_name} can have a negative offset")
+    # Convert to tuple
     out_spans_tuple = tuple(out_spans)
     return out_spans_tuple
 
