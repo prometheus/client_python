@@ -436,6 +436,19 @@ hh_sum{l="pos"} 0.5
 # EOF
 """, generate_latest(self.registry, version="1.0.0"))
 
+    def test_histogram_keeps_sum_and_count_when_bucket_list_changes(self) -> None:
+        buckets = [3.0]
+        h = Histogram('hh', 'A histogram', ['route'], buckets=buckets, registry=self.registry)
+        h.labels('a').observe(2)
+        buckets[0] = -1.0
+        h.labels('b').observe(2)
+
+        lines = generate_latest(self.registry, version="1.0.0").splitlines()
+        self.assertIn(b'hh_sum{route="a"} 2.0', lines)
+        self.assertIn(b'hh_count{route="a"} 1.0', lines)
+        self.assertIn(b'hh_sum{route="b"} 2.0', lines)
+        self.assertIn(b'hh_count{route="b"} 1.0', lines)
+
     def test_histogram_malformed_bucket_bound(self) -> None:
         hfm = HistogramMetricFamily("hh", "A histogram")
         hfm.add_sample("hh_bucket", {"le": "1s"}, 1.0, None, None, None)
