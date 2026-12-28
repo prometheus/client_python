@@ -1,3 +1,4 @@
+import gc
 import glob
 import math
 import os
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 import warnings
+import weakref
 
 from prometheus_client import mmap_dict, values
 from prometheus_client.core import (
@@ -279,6 +281,38 @@ class TestMultiProcess(unittest.TestCase):
         c1 = Counter('c', 'help', registry=None, namespace='ns', subsystem='ss')
         c1.inc(1)
         self.assertEqual(1, self.registry.get_sample_value('ns_ss_c_total'))
+
+    def test_removed_child_value_is_released(self):
+        counter = Counter('c', 'help', ['queue'], registry=None)
+        child = counter.labels('jobs')
+        child.inc()
+        value = weakref.ref(child._value)
+        with self.assertWarns(UserWarning):
+            counter.remove('jobs')
+        del child
+        gc.collect()
+
+        self.assertIsNone(value())
+        # Removing the Python object must not erase the file-backed count.
+        counter.labels('jobs').inc()
+        self.assertEqual(2, self.registry.get_sample_value('c_total', {'queue': 'jobs'}))
+
+    def test_discarded_gauge_does_not_lower_minimum_after_fork(self):
+        pid = 1
+        values.ValueClass = MultiProcessValue(lambda: pid)
+        requests = Counter('requests', 'help', registry=None)
+        requests.inc(4)
+        slots = Gauge('free_slots', 'help', registry=None, multiprocess_mode='min')
+        slots.set(7)
+        del slots
+        gc.collect()
+        self.assertEqual(7, self.registry.get_sample_value('free_slots'))
+
+        # The child only updates the counter. It must not publish zero free slots.
+        pid = 2
+        requests.inc(2)
+        self.assertEqual(6, self.registry.get_sample_value('requests_total'))
+        self.assertEqual(7, self.registry.get_sample_value('free_slots'))
 
     def test_counter_across_forks(self):
         pid = 0
