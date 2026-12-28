@@ -285,6 +285,8 @@ def _parse_nh_sample(text, suffixes):
         raise ValueError
     
     if has_metric_labels:
+        if text[labels_end + 1:labels_end + 2] != ' ':
+            raise ValueError("missing space after labels: " + text)
         labelstext = text[labels_start + 1:labels_end]
         labels = parse_labels(labelstext, True)
         name_end = labels_start
