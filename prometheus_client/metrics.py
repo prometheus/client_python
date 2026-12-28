@@ -646,7 +646,8 @@ class Histogram(MetricWrapperBase):
             registry=registry,
             _labelvalues=_labelvalues,
         )
-        self._kwargs['buckets'] = buckets
+        # Children created by labels() must keep the original bounds even if the caller changes buckets.
+        self._kwargs['buckets'] = self._upper_bounds
 
     def _prepare_buckets(self, source_buckets: Sequence[Union[float, str]]) -> None:
         buckets = [float(b) for b in source_buckets]

@@ -500,6 +500,18 @@ class TestHistogram(unittest.TestCase):
         self.assertRaises(ValueError, Histogram, 'h', 'help', registry=None, buckets=[1, float("nan")])
         self.assertRaises(ValueError, Histogram, 'h', 'help', registry=None, buckets=[float("nan")])
 
+    def test_labels_keep_original_buckets(self):
+        buckets = [3.0]
+        h = Histogram('custom', 'help', ['l'], registry=self.registry, buckets=buckets)
+        h.labels('a').observe(3)
+        buckets[0] = 4.0
+        h.labels('b').observe(3)
+
+        value = self.registry.get_sample_value
+        self.assertEqual(1, value('custom_bucket', {'l': 'a', 'le': '3.0'}))
+        self.assertEqual(1, value('custom_bucket', {'l': 'b', 'le': '3.0'}))
+        self.assertIsNone(value('custom_bucket', {'l': 'b', 'le': '4.0'}))
+
     def test_labels(self):
         with self.assertRaisesRegex(ValueError, 'Reserved label metric name: le'):
             Histogram('h', 'help', registry=None, labelnames=['le'])
