@@ -789,6 +789,8 @@ class Enum(MetricWrapperBase):
                  ):
         if name in labelnames or _build_full_name(self._type, name, namespace, subsystem, unit) in labelnames:
             raise ValueError(f'Overlapping labels for Enum metric: {name}')
+        # The active state is stored as an index, so keep the original order.
+        states = tuple(states or ())
         if not states:
             raise ValueError(f'No states provided for Enum metric: {name}')
         # A repeated state is exposed as two samples with the same labels.

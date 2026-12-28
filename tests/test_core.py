@@ -643,6 +643,26 @@ class TestEnum(unittest.TestCase):
         with pytest.raises(ValueError):
             Enum('e', 'help', registry=None, labelnames=['e'])
 
+    def test_state_survives_reordering_input(self):
+        states = ['failed', 'running']
+        worker = Enum('worker', 'help', states=states, registry=self.registry)
+        worker.state('running')
+        states.reverse()
+
+        self.assertEqual(1, self.registry.get_sample_value('worker', {'worker': 'running'}))
+        self.assertEqual(0, self.registry.get_sample_value('worker', {'worker': 'failed'}))
+
+    def test_labels_keep_original_states(self):
+        states = ['idle', 'busy']
+        worker = Enum('worker', 'help', ['id'], states=states, registry=self.registry)
+        worker.labels('a').state('busy')
+        states.clear()
+        worker.labels('b')
+
+        value = self.registry.get_sample_value
+        self.assertEqual(1, value('worker', {'id': 'a', 'worker': 'busy'}))
+        self.assertEqual(1, value('worker', {'id': 'b', 'worker': 'idle'}))
+
     def test_duplicate_states(self):
         registry = CollectorRegistry()
         with self.assertRaisesRegex(ValueError, r"^Duplicate states for Enum metric e: \['a'\]$"):
