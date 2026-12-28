@@ -251,6 +251,32 @@ class TestGauge(unittest.TestCase):
         asyncio.run(f())
         self.assertEqual(0, self.registry.get_sample_value('g'))
 
+    def test_async_decorators_on_cancellation(self):
+        timer = Histogram('duration', 'help', registry=self.registry)
+        cancelled = Counter('cancelled', 'help', registry=self.registry)
+
+        @cancelled.count_exceptions(asyncio.CancelledError)
+        @self.gauge.track_inprogress()
+        @timer.time()
+        async def f(started):
+            started.set()
+            await asyncio.Event().wait()
+
+        async def main():
+            started = asyncio.Event()
+            task = asyncio.create_task(f(started))
+            await asyncio.wait_for(started.wait(), timeout=5)
+            self.assertEqual(1, self.registry.get_sample_value('g'))
+            self.assertEqual(0, self.registry.get_sample_value('duration_count'))
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(main())
+        self.assertEqual(0, self.registry.get_sample_value('g'))
+        self.assertEqual(1, self.registry.get_sample_value('duration_count'))
+        self.assertEqual(1, self.registry.get_sample_value('cancelled_total'))
+
     def test_inprogress_block_decorator(self):
         self.assertEqual(0, self.registry.get_sample_value('g'))
         with self.gauge.track_inprogress():

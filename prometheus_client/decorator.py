@@ -1,7 +1,9 @@
 # #########################     LICENSE     ############################ #
 
-# Copyright (c) 2005-2016, Michele Simionato
+# Copyright (c) 2005-2017, Michele Simionato
 # All rights reserved.
+
+# Modified by The Prometheus Authors: coroutine support backported from 4.1.2.
 
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are
