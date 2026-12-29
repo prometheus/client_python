@@ -373,8 +373,9 @@ def choose_encoder(accept_header: str) -> Tuple[Callable[[Collector], bytes], st
     accept_header = accept_header or ''
     escaping = openmetrics.UNDERSCORES
     for accepted in accept_header.split(','):
-        if accepted.split(';')[0].strip() == 'application/openmetrics-text':
-            toks = accepted.split(';')
+        toks = accepted.split(';')
+        media_type = toks[0].strip().lower()
+        if media_type == 'application/openmetrics-text':
             version = _get_version(toks)
             escaping = _get_escaping(toks)
             # Only return an escaping header if we have a good version and
@@ -384,8 +385,7 @@ def choose_encoder(accept_header: str) -> Tuple[Callable[[Collector], bytes], st
             if version and _version_at_least(version, (1, 0, 0)):
                 return (partial(openmetrics.generate_latest, escaping=escaping, version=version),
                         f'application/openmetrics-text; version={version}; charset=utf-8; escaping=' + str(escaping))
-        elif accepted.split(';')[0].strip() == 'text/plain':
-            toks = accepted.split(';')
+        elif media_type == 'text/plain':
             version = _get_version(toks)
             escaping = _get_escaping(toks)
             # Only return an escaping header if we have a good version and
@@ -416,7 +416,7 @@ def _get_version(accept_header: List[str]) -> str:
         if '=' not in tok:
             continue
         key, value = tok.strip().split('=', 1)
-        if key == 'version':
+        if key.lower() == 'version':
             return value
     return ""
 
@@ -431,7 +431,7 @@ def _get_escaping(accept_header: List[str]) -> str:
         if '=' not in tok:
             continue
         key, value = tok.strip().split('=', 1)
-        if key != 'escaping':
+        if key.lower() != 'escaping':
             continue
         if value == openmetrics.ALLOWUTF8:
             return openmetrics.ALLOWUTF8

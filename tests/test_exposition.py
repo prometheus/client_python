@@ -710,6 +710,15 @@ class TestChooseEncoder(unittest.TestCase):
         self.assertRegex(exp, r'.*\ndotted_dot_counter__total 1.0\n.*')
         self.assert_is_prom(exp)
 
+    def test_accept_media_type_and_parameter_names_are_case_insensitive(self):
+        for media_type in ('Application/OpenMetrics-Text', 'Text/Plain'):
+            with self.subTest(media_type=media_type):
+                accept = media_type + '; Version=1.0.0; Escaping=allow-utf-8'
+                generator, content_type = choose_encoder(accept)
+                expected_generator, expected_type = choose_encoder(accept.lower())
+                self.assertEqual(content_type, expected_type)
+                self.assertEqual(generator(self.registry), expected_generator(self.registry))
+
     def test_openmetrics_no_version(self):
         generator, content_type = choose_encoder('application/openmetrics-text; charset=utf-8; escaping=allow-utf-8')
         assert content_type == 'application/openmetrics-text; version=1.0.0; charset=utf-8'
