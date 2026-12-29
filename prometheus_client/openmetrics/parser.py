@@ -143,6 +143,8 @@ def _parse_sample(text):
         del labels['__name__']
     elif '__name__' in labels:
         raise ValueError("metric name specified more than once")
+    elif not _is_valid_legacy_metric_name(name):
+        raise ValueError("invalid metric name:" + text)
     # Parsing labels succeeded, continue parsing the remaining text
     remaining_text = text[label_end + 2:]
     value, timestamp, exemplar = _parse_remaining_text(remaining_text)
@@ -588,10 +590,7 @@ def text_fd_to_metric_families(fd):
                 if name is not None:
                     yield build_metric(name, documentation, typ, unit, samples)
                 # Start an unknown metric.
-                candidate_name, quoted = _unquote_unescape(sample.name)
-                if not quoted and not _is_valid_legacy_metric_name(candidate_name):
-                    raise ValueError
-                name = candidate_name
+                name = sample.name
                 documentation = None
                 unit = None
                 typ = 'unknown'
