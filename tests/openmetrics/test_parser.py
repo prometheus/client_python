@@ -556,6 +556,22 @@ a 1
 # EOF""")
         self.assertEqual([GaugeMetricFamily("a", "help", value=1)], list(families))
 
+    def test_unknown_utf8_metric_name(self):
+        families = list(text_string_to_metric_families('{"http.requests"} 1\n# EOF\n'))
+        expected = Metric("http.requests", "", "unknown")
+        expected.add_sample("http.requests", {}, 1)
+        self.assertEqual([expected], families)
+
+        families = list(text_string_to_metric_families('{"http.requests",method="GET"} 1\n# EOF\n'))
+        expected = Metric("http.requests", "", "unknown")
+        expected.add_sample("http.requests", {"method": "GET"}, 1)
+        self.assertEqual([expected], families)
+
+        families = list(text_string_to_metric_families('{"\\"foo\\""} 1\n# EOF\n'))
+        expected = Metric('"foo"', "", "unknown")
+        expected.add_sample('"foo"', {}, 1)
+        self.assertEqual([expected], families)
+
     def test_empty_label(self):
         families = text_string_to_metric_families("""# TYPE a counter
 # HELP a help

@@ -34,6 +34,23 @@ a 1
 """)
         self.assertEqualMetrics([CounterMetricFamily("a.b", "help", value=1)], list(families))
 
+    def test_parse_labels_validates_metric_name_value(self):
+        from prometheus_client.parser import parse_labels
+        from prometheus_client.validation import disable_legacy_validation, enable_legacy_validation
+
+        with self.assertRaises(ValueError):
+            parse_labels('__name__=""')
+        self.assertEqual({'__name__': 'a.b'}, parse_labels('__name__="a.b"'))
+
+        enable_legacy_validation()
+        try:
+            with self.assertRaises(ValueError):
+                parse_labels('__name__="a.b"')
+            with self.assertRaises(ValueError):
+                parse_labels('__name__=""')
+        finally:
+            disable_legacy_validation()
+
     def test_complex_name_counter(self):
         families = text_string_to_metric_families("""# TYPE "my.counter{} # = \\" \\n" counter
 # HELP "my.counter{} # = \\" \\n" help

@@ -588,10 +588,7 @@ def text_fd_to_metric_families(fd):
                 if name is not None:
                     yield build_metric(name, documentation, typ, unit, samples)
                 # Start an unknown metric.
-                candidate_name, quoted = _unquote_unescape(sample.name)
-                if not quoted and not _is_valid_legacy_metric_name(candidate_name):
-                    raise ValueError
-                name = candidate_name
+                name = sample.name
                 documentation = None
                 unit = None
                 typ = 'unknown'

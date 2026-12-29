@@ -92,7 +92,7 @@ def parse_labels(labels_string: str, openmetrics: bool = False) -> Dict[str, str
 
             label_value, _ = _unquote_unescape(value_term)
             if label_name == '__name__':
-                _validate_metric_name(label_name)
+                _validate_metric_name(label_value)
             else:
                 _validate_labelname(label_name)
             if label_name in labels:
