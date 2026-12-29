@@ -143,6 +143,8 @@ def _parse_sample(text):
         del labels['__name__']
     elif '__name__' in labels:
         raise ValueError("metric name specified more than once")
+    elif not _is_valid_legacy_metric_name(name):
+        raise ValueError("invalid metric name:" + text)
     # Parsing labels succeeded, continue parsing the remaining text
     remaining_text = text[label_end + 2:]
     value, timestamp, exemplar = _parse_remaining_text(remaining_text)

@@ -572,6 +572,14 @@ a 1
         expected.add_sample('"foo"', {}, 1)
         self.assertEqual([expected], families)
 
+        for invalid in (
+            'http.requests 1\n# EOF\n',
+            'http.requests{} 1\n# EOF\n',
+            'http.requests{method="GET"} 1\n# EOF\n',
+        ):
+            with self.assertRaises(ValueError):
+                list(text_string_to_metric_families(invalid))
+
     def test_empty_label(self):
         families = text_string_to_metric_families("""# TYPE a counter
 # HELP a help
