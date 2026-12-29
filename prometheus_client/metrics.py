@@ -221,6 +221,12 @@ class MetricWrapperBase(Collector):
         if not self._labelnames:
             raise ValueError('No label names were set when constructing %s' % self)
 
+        if self._labelvalues:
+            raise ValueError('{} already has labels set ({}); cannot call .remove() on a child metric'.format(
+                self,
+                dict(zip(self._labelnames, self._labelvalues))
+            ))
+
         """Remove the given labelset from the metric."""
         if len(labelvalues) != len(self._labelnames):
             raise ValueError('Incorrect label count (expected %d, got %s)' % (len(self._labelnames), labelvalues))
@@ -239,6 +245,12 @@ class MetricWrapperBase(Collector):
 
         if not self._labelnames:
             raise ValueError('No label names were set when constructing %s' % self)
+
+        if self._labelvalues:
+            raise ValueError('{} already has labels set ({}); cannot call .remove_by_labels() on a child metric'.format(
+                self,
+                dict(zip(self._labelnames, self._labelvalues))
+            ))
         
         if not isinstance(labels, dict):
             raise TypeError("labels must be a dict of {label_name: label_value}")
@@ -266,6 +278,11 @@ class MetricWrapperBase(Collector):
         """Remove all labelsets from the metric"""
         if not self._labelnames:
             return
+        if self._labelvalues:
+            raise ValueError('{} already has labels set ({}); cannot call .clear() on a child metric'.format(
+                self,
+                dict(zip(self._labelnames, self._labelvalues))
+            ))
         if 'prometheus_multiproc_dir' in os.environ or 'PROMETHEUS_MULTIPROC_DIR' in os.environ:
             warnings.warn(
                 "Clearing labels has not been implemented in multi-process mode yet",
