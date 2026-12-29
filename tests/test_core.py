@@ -294,8 +294,8 @@ class TestGauge(unittest.TestCase):
         # Use a fake clock: on platforms with a coarse timer resolution
         # (e.g. DEC Alpha) the real elapsed time of this empty block can
         # be exactly 0, which made this test fail spuriously.
-        with patch('prometheus_client.context_managers.default_timer',
-                   side_effect=[100.0, 100.5]):
+        with patch('prometheus_client.context_managers.perf_counter_ns',
+                   side_effect=[100_000_000_000, 100_500_000_000]):
             with self.gauge_with_label.time() as metric:
                 metric.labels('foo')
         self.assertEqual(0.5, value('g2', {'label1': 'foo'}))
@@ -467,6 +467,20 @@ class TestHistogram(unittest.TestCase):
         self.assertEqual(3, self.registry.get_sample_value('h_bucket', {'le': '+Inf'}))
         self.assertEqual(3, self.registry.get_sample_value('h_count'))
         self.assertEqual(float("inf"), self.registry.get_sample_value('h_sum'))
+
+    def test_timer_at_bucket_boundary(self):
+        # Subtracting 100.0 from 100.01 as floats gives slightly more than 10 ms.
+        start_ns = 100_000_000_000
+        for elapsed_ns, expected in [(9_999_999, 1), (10_000_000, 1), (10_000_001, 0)]:
+            with self.subTest(elapsed_ns=elapsed_ns):
+                registry = CollectorRegistry()
+                histogram = Histogram('h', 'help', registry=registry)
+                with patch('prometheus_client.context_managers.perf_counter_ns',
+                           side_effect=[start_ns, start_ns + elapsed_ns]):
+                    with histogram.time() as timer:
+                        pass
+                self.assertEqual(expected, registry.get_sample_value('h_bucket', {'le': '0.01'}))
+                self.assertEqual(elapsed_ns / 1_000_000_000, timer.duration)
 
     def test_histogram_nan(self):
         self.histogram.observe(2)
