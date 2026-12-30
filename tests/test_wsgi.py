@@ -57,6 +57,19 @@ class WSGITest(TestCase):
     def test_report_metrics_1(self):
         self.validate_metrics("counter", "A counter", 2)
 
+    def test_name_filter_on_restricted_registry(self):
+        for name in ('allowed', 'unrequested', 'excluded'):
+            self.increment_metrics(name, name, 1)
+        restricted = self.registry.restricted_registry(['allowed_total', 'unrequested_total'])
+        self.environ['QUERY_STRING'] = 'name[]=allowed_total&name[]=excluded_total'
+
+        output = make_wsgi_app(restricted)(self.environ, self.capture)
+
+        self.assertEqual(self.captured_status, '200 OK')
+        self.assertIn(b'allowed_total 1.0', output[0])
+        self.assertNotIn(b'unrequested_total', output[0])
+        self.assertNotIn(b'excluded_total', output[0])
+
     def test_filtered_openmetrics_preserves_unit(self):
         counter = Counter('response_size', 'Response size', unit='bytes', registry=self.registry)
         counter.inc(7)

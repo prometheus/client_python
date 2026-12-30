@@ -157,6 +157,10 @@ class RestrictedRegistry:
         self._name_set = set(names)
         self._registry = registry
 
+    def restricted_registry(self, names: Iterable[str]) -> "RestrictedRegistry":
+        """Return a registry limited to names allowed by both filters."""
+        return RestrictedRegistry(self._name_set.intersection(names), self._registry)
+
     def collect(self) -> Iterable[Metric]:
         collectors = set(self._registry._collectors_without_names)
         target_info_metric = None
