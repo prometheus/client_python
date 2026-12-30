@@ -266,6 +266,10 @@ nh_sum 7.0
                 metric.add_sample("ts", {"foo": "d"}, 0, Timestamp(123, 456000000))
                 metric.add_sample("ts", {"foo": "e"}, 0, Timestamp(123, 456000))
                 metric.add_sample("ts", {"foo": "f"}, 0, Timestamp(123, 456))
+                metric.add_sample("ts", {"foo": "g"}, 0, Timestamp(1, 1_000_000))
+                metric.add_sample("ts", {"foo": "h"}, 0, Timestamp(-1, 1_000_000))
+                metric.add_sample("ts", {"foo": "i"}, 0, Timestamp(1_700_000_000, 999_999))
+                metric.add_sample("ts", {"foo": "j"}, 0, Timestamp(-1_700_000_000, 999_999))
                 yield metric
 
         self.registry.register(MyCollector())
@@ -277,6 +281,10 @@ ts{foo="c"} 0.0 123000
 ts{foo="d"} 0.0 123456
 ts{foo="e"} 0.0 123000
 ts{foo="f"} 0.0 123000
+ts{foo="g"} 0.0 1001
+ts{foo="h"} 0.0 -1001
+ts{foo="i"} 0.0 1700000000000
+ts{foo="j"} 0.0 -1700000000000
 """, generate_latest(self.registry))
 
 
