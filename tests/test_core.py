@@ -1155,6 +1155,40 @@ class TestMetricFamilies(unittest.TestCase):
         hmf = HistogramMetricFamily('h', 'help', labels=iter(['a']))
         self.assertEqual(('a',), hmf._labelnames)
 
+    def test_add_metric_label_count_mismatch(self):
+        # A wrong number of label values must raise instead of silently
+        # dropping values (or, for StateSet, shifting the state onto the
+        # wrong label name).
+        families = [
+            (UntypedMetricFamily('u', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(labels, 1)),
+            (CounterMetricFamily('c', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(labels, 1)),
+            (GaugeMetricFamily('g', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(labels, 1)),
+            (SummaryMetricFamily('s', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(labels, count_value=1, sum_value=2)),
+            (HistogramMetricFamily('h', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(
+                 labels, buckets=[('0', 1), ('+Inf', 2)], sum_value=3)),
+            (GaugeHistogramMetricFamily('gh', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(
+                 labels, buckets=[('0', 1), ('+Inf', 2)], gsum_value=3)),
+            (InfoMetricFamily('i', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(labels, {'c': 'd'})),
+            (StateSetMetricFamily('ss', 'help', labels=['a', 'b']),
+             lambda mf, labels: mf.add_metric(labels, {'on': True})),
+        ]
+        for metric_family, add_metric in families:
+            with self.subTest(metric_family=type(metric_family).__name__):
+                with self.assertRaisesRegex(
+                        ValueError, r'Incorrect label count \(expected 2, got 1\)'):
+                    add_metric(metric_family, ['only'])
+                with self.assertRaisesRegex(
+                        ValueError, r'Incorrect label count \(expected 2, got 3\)'):
+                    add_metric(metric_family, ['x', 'y', 'extra'])
+                self.assertEqual([], metric_family.samples)
+
 
 class TestCollectorRegistry(unittest.TestCase):
     def test_duplicate_metrics_raises(self):
