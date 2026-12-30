@@ -67,9 +67,16 @@ def _is_negative_bound(le):
         return False
 
 
+def _served_version(version):
+    """Returns the OpenMetrics version used to answer a request for the given version."""
+    if _openmetrics_2_enabled and parse_version(version) == (2, 0, 0):
+        return '2.0.0'
+    return '1.0.0'
+
+
 def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
     '''Returns the metrics from the registry in latest text format as a string.'''
-    if _openmetrics_2_enabled and parse_version(version) == (2, 0, 0):
+    if _served_version(version) == '2.0.0':
         return _generate_latest_2_0(registry, escaping)
     return _generate_latest_1_0(registry, escaping, version)
 

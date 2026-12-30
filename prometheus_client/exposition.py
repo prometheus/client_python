@@ -382,6 +382,8 @@ def choose_encoder(accept_header: str) -> Tuple[Callable[[Collector], bytes], st
             if not version:
                 return (partial(openmetrics.generate_latest, escaping=openmetrics.UNDERSCORES, version="1.0.0"), openmetrics.CONTENT_TYPE_LATEST)
             if version and _version_at_least(version, (1, 0, 0)):
+                # Name the version that is served, not the one that was asked for.
+                version = openmetrics._served_version(version)
                 return (partial(openmetrics.generate_latest, escaping=escaping, version=version),
                         f'application/openmetrics-text; version={version}; charset=utf-8; escaping=' + str(escaping))
         elif accepted.split(';')[0].strip() == 'text/plain':

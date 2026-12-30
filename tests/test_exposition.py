@@ -6,6 +6,7 @@ import ssl
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib
 from wsgiref.simple_server import make_server
 
@@ -717,6 +718,46 @@ class TestChooseEncoder(unittest.TestCase):
         # No version -- allow-utf-8 rejected.
         self.assert_is_escaped(exp)
         self.assert_is_openmetrics(exp)
+
+    def test_openmetrics_served_version(self):
+        for enabled, requested, served in (
+            (False, '1.0.0', '1.0.0'),
+            (False, '2.0.0', '1.0.0'),
+            (False, '3.0.0', '1.0.0'),
+            (True, '1.0.0', '1.0.0'),
+            (True, '2.0.0', '2.0.0'),
+            (True, '3.0.0', '1.0.0'),
+        ):
+            with self.subTest(enabled=enabled, requested=requested):
+                registry = CollectorRegistry()
+                Info('build', 'Build information', registry=registry).info({'version': '1.2.3'})
+                with mock.patch.object(openmetrics, '_openmetrics_2_enabled', enabled):
+                    generator, content_type = choose_encoder(f'application/openmetrics-text; version={requested}')
+                    exp = generator(registry).decode('utf-8')
+                assert content_type == f'application/openmetrics-text; version={served}; charset=utf-8; escaping=underscores'
+                # OpenMetrics 2.0 keeps the _info suffix in the family name.
+                family_name = 'build_info' if served == '2.0.0' else 'build'
+                self.assertIn(f'# TYPE {family_name} info\n', exp)
+
+    def test_openmetrics_served_version_negative_buckets(self):
+        hfm = core.HistogramMetricFamily('hh', 'A histogram')
+        hfm.add_sample('hh_bucket', {'le': '-1.0'}, 0.0)
+        hfm.add_sample('hh_bucket', {'le': '+Inf'}, 1.0)
+        hfm.add_sample('hh_count', {}, 1.0)
+        hfm.add_sample('hh_sum', {}, 0.5)
+        self.custom_collector(hfm)
+
+        def generate(requested):
+            generator, _ = choose_encoder(f'application/openmetrics-text; version={requested}')
+            return generator(self.registry).decode('utf-8')
+
+        with mock.patch.object(openmetrics, '_openmetrics_2_enabled', False):
+            expected = generate('1.0.0')
+            # OpenMetrics 1.0 doesn't allow _sum on a histogram with negative buckets.
+            self.assertNotIn('hh_sum', expected)
+            for requested in ('2.0.0', '3.0.0'):
+                with self.subTest(requested=requested):
+                    self.assertEqual(expected, generate(requested))
 
     def test_prom_no_version(self):
         generator, content_type = choose_encoder('text/plain; charset=utf-8; escaping=allow-utf-8')
