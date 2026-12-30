@@ -822,6 +822,9 @@ bar_bucket{a="c",le="+Inf"} 0.0
             ('a{a="} 1\n# EOF\n'),
             # Missing delimiters.
             ('a{a="1"}1\n# EOF\n'),
+            ('a{a="1"}12\n# EOF\n'),
+            ('a{a="1"}-1\n# EOF\n'),
+            ('a{a="1"}\t1\n# EOF\n'),
             # Missing or extra commas.
             ('a{a="1"b="2"} 1\n# EOF\n'),
             ('a{a="1",,b="2"} 1\n# EOF\n'),
@@ -1005,6 +1008,8 @@ bar_bucket{a="c",le="+Inf"} 0.0
             # Bad native histograms.
             ('# TYPE nh histogram\nnh {count:24\n# EOF\n'),
             ('# TYPE nh histogram\nnh{} # {count:24\n# EOF\n'),
+            ('# TYPE nh histogram\nnh{a="1"}{count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0,positive_spans:[0:2],positive_deltas:[1,0]}\n# EOF\n'),
+            ('# TYPE nh histogram\nnh{a="1"}\t{count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0,positive_spans:[0:2],positive_deltas:[1,0]}\n# EOF\n'),
             # Only the first span can have a negative offset.
             ('# TYPE nh histogram\nnh {count:2,sum:1,schema:0,zero_threshold:0.001,zero_count:0,positive_spans:[0:1,-1:1],positive_deltas:[1,0]}\n# EOF\n'),
             ('# TYPE nh histogram\nnh {count:2,sum:-1,schema:0,zero_threshold:0.001,zero_count:0,negative_spans:[-1:1,-1:1],negative_deltas:[1,0]}\n# EOF\n'),

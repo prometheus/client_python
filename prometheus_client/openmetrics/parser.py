@@ -144,6 +144,8 @@ def _parse_sample(text):
     elif '__name__' in labels:
         raise ValueError("metric name specified more than once")
     # Parsing labels succeeded, continue parsing the remaining text
+    if text[label_end + 1:label_end + 2] != ' ':
+        raise ValueError("missing space after labels: " + text)
     remaining_text = text[label_end + 2:]
     value, timestamp, exemplar = _parse_remaining_text(remaining_text)
     return Sample(name, labels, value, timestamp, exemplar)
@@ -283,6 +285,8 @@ def _parse_nh_sample(text, suffixes):
         raise ValueError
     
     if has_metric_labels:
+        if text[labels_end + 1:labels_end + 2] != ' ':
+            raise ValueError("missing space after labels: " + text)
         labelstext = text[labels_start + 1:labels_end]
         labels = parse_labels(labelstext, True)
         name_end = labels_start
