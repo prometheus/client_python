@@ -1,3 +1,4 @@
+import gc
 import glob
 import math
 import os
@@ -762,6 +763,53 @@ class TestMmapedDict(unittest.TestCase):
                 list(mmap_dict.MmapedDict.read_all_values_from_file(short_file))
         finally:
             os.unlink(short_file)
+
+    def test_close_is_idempotent(self):
+        self.d.close()
+        self.d.close()
+        self.assertIsNone(self.d._f)
+        self.assertIsNone(self.d._m)
+
+    def test_context_manager_closes(self):
+        with mmap_dict.MmapedDict(self.tempfile) as d:
+            d.write_value('abc', 123.0, 987.0)
+        self.assertIsNone(d._f)
+        self.assertIsNone(d._m)
+        self.assertEqual(
+            [('abc', 123.0, 987.0)],
+            [(k, v, ts) for k, v, ts, _ in
+             mmap_dict.MmapedDict.read_all_values_from_file(self.tempfile)])
+
+    def test_expansion_closes_previous_mmap(self):
+        previous = self.d._m
+        key = 'a' * mmap_dict._INITIAL_MMAP_SIZE
+        self.d.write_value(key, 123.0, 987.0)
+        self.assertTrue(previous.closed)
+        self.assertEqual([(key, 123.0, 987.0)], list(self.d.read_all_values()))
+
+    def test_read_mode_empty_file(self):
+        fd, empty_file = tempfile.mkstemp()
+        os.close(fd)
+        try:
+            with mmap_dict.MmapedDict(empty_file, read_mode=True) as d:
+                self.assertEqual([], list(d.read_all_values()))
+                self.assertEqual((0.0, 0.0), d.read_value('missing'))
+        finally:
+            os.unlink(empty_file)
+
+    def test_no_resource_warning_when_dropped(self):
+        d = mmap_dict.MmapedDict(self.tempfile)
+        d.write_value('abc', 123.0, 987.0)
+        del d
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            gc.collect()
+        resource_warnings = [
+            w for w in caught
+            if issubclass(w.category, ResourceWarning)
+            and self.tempfile in str(w.message)
+        ]
+        self.assertEqual([], resource_warnings)
 
     def tearDown(self):
         self.d.close()

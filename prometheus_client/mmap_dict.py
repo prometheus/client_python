@@ -61,25 +61,40 @@ class MmapedDict:
     """
 
     def __init__(self, filename, read_mode=False):
-        self._f = open(filename, 'rb' if read_mode else 'a+b')
-        self._fname = filename
-        capacity = os.fstat(self._f.fileno()).st_size
-        if capacity == 0:
-            self._f.truncate(_INITIAL_MMAP_SIZE)
-            capacity = _INITIAL_MMAP_SIZE
-        self._capacity = capacity
-        self._m = mmap.mmap(self._f.fileno(), self._capacity,
-                            access=mmap.ACCESS_READ if read_mode else mmap.ACCESS_WRITE)
+        self._f = None
+        self._m = None
+        self._read_mode = read_mode
+        try:
+            self._f = open(filename, 'rb' if read_mode else 'a+b')
+            self._fname = filename
+            capacity = os.fstat(self._f.fileno()).st_size
+            if capacity == 0:
+                if read_mode:
+                    # Nothing has been recorded yet; read as an empty dict
+                    # instead of truncating a read-only file or writing a
+                    # header into a read-only mapping.
+                    self._capacity = 0
+                    self._positions = {}
+                    self._used = 8
+                    return
+                self._f.truncate(_INITIAL_MMAP_SIZE)
+                capacity = _INITIAL_MMAP_SIZE
+            self._capacity = capacity
+            self._m = mmap.mmap(self._f.fileno(), self._capacity,
+                                access=mmap.ACCESS_READ if read_mode else mmap.ACCESS_WRITE)
 
-        self._positions = {}
-        self._used = _unpack_integer(self._m, 0)[0]
-        if self._used == 0:
-            self._used = 8
-            _pack_integer(self._m, 0, self._used)
-        else:
-            if not read_mode:
+            self._positions = {}
+            self._used = _unpack_integer(self._m, 0)[0]
+            if self._used == 0:
+                self._used = 8
+                if not read_mode:
+                    _pack_integer(self._m, 0, self._used)
+            else:
                 for key, _, _, pos in self._read_all_values():
                     self._positions[key] = pos
+        except Exception:
+            self.close()
+            raise
 
     @staticmethod
     def read_all_values_from_file(filename):
@@ -109,8 +124,11 @@ class MmapedDict:
         value = struct.pack(f'i{len(padded)}sdd'.encode(), len(encoded), padded, 0.0, 0.0)
         while self._used + len(value) > self._capacity:
             self._capacity *= 2
+            self._m.flush()
+            self._m.close()
             self._f.truncate(self._capacity)
-            self._m = mmap.mmap(self._f.fileno(), self._capacity)
+            self._m = mmap.mmap(self._f.fileno(), self._capacity,
+                                access=mmap.ACCESS_WRITE)
         self._m[self._used:self._used + len(value)] = value
 
         # Update how much space we've used.
@@ -120,6 +138,8 @@ class MmapedDict:
 
     def _read_all_values(self):
         """Yield (key, value, pos). No locking is performed."""
+        if self._m is None:
+            return iter(())
         return _read_all_values(data=self._m, used=self._used)
 
     def read_all_values(self):
@@ -129,6 +149,8 @@ class MmapedDict:
 
     def read_value(self, key):
         if key not in self._positions:
+            if self._read_mode:
+                return (0.0, 0.0)
             self._init_value(key)
         pos = self._positions[key]
         return _unpack_two_doubles(self._m, pos)
@@ -140,11 +162,33 @@ class MmapedDict:
         _pack_two_doubles(self._m, pos, value, timestamp)
 
     def close(self):
-        if self._f:
-            self._m.close()
+        m = getattr(self, '_m', None)
+        if m is not None:
             self._m = None
-            self._f.close()
+            try:
+                m.flush()
+            except (ValueError, OSError):
+                # A read-only mapping may not be flushable; closing it is
+                # still safe and is what releases the descriptor.
+                pass
+            m.close()
+        f = getattr(self, '_f', None)
+        if f is not None:
             self._f = None
+            f.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
 
 def mmap_key(metric_name: str, name: str, labelnames: List[str], labelvalues: List[str], help_text: str) -> str:
