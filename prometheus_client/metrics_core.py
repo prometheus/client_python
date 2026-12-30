@@ -360,8 +360,8 @@ class InfoMetricFamily(Metric):
             self.add_metric([], value)
 
     def add_metric(self,
-                   labels: Sequence[object],
-                   value: Mapping[str, object],
+                   labels: Sequence[object] = (),
+                   value: Optional[Mapping[str, object]] = None,
                    timestamp: Optional[Union[Timestamp, float]] = None,
                    ) -> None:
         """Add a metric to the metric family.
@@ -369,11 +369,20 @@ class InfoMetricFamily(Metric):
         Args:
           labels: A list of label values
           value: A dict of labels
+
+        Raises:
+          ValueError: If a declared label name has no value.
         """
+        if value is None:
+            value = {}
         label_values = tuple(str(l) for l in labels)
+        merged = dict(dict(zip(self._labelnames, label_values)), **{k: str(v) for k, v in value.items()})
+        missing = [n for n in self._labelnames if n not in merged]
+        if missing:
+            raise ValueError('Missing values for label(s): {}.'.format(', '.join(missing)))
         self.samples.append(Sample(
             self.name + '_info',
-            dict(dict(zip(self._labelnames, label_values)), **{k: str(v) for k, v in value.items()}),
+            merged,
             1,
             timestamp,
         ))
