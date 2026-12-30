@@ -9,6 +9,6 @@ more:
     external: true
     icon: "gdoc_github"
   - name: PyPi
-    ref: "https://pypi.python.org/pypi/prometheus_client"
+    ref: "https://pypi.org/project/prometheus-client/"
     icon: "gdoc_link"
     external: true
