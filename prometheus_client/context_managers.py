@@ -1,4 +1,4 @@
-from timeit import default_timer
+from time import perf_counter_ns
 from types import TracebackType
 from typing import (
     Any, Callable, Literal, Optional, Tuple, Type, TYPE_CHECKING, TypeVar,
@@ -61,12 +61,12 @@ class Timer:
         return self.__class__(self._metric, self._callback_name)
 
     def __enter__(self):
-        self._start = default_timer()
+        self._start = perf_counter_ns()
         return self
 
     def __exit__(self, typ, value, traceback):
-        # Time can go backwards.
-        self.duration = max(default_timer() - self._start, 0)
+        # Subtract before converting to seconds to avoid rounding across a bucket boundary.
+        self.duration = max(perf_counter_ns() - self._start, 0) / 1_000_000_000
         callback = getattr(self._metric, self._callback_name)
         callback(self.duration)
 
