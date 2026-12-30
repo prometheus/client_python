@@ -772,6 +772,15 @@ class TestMetricWrapper(unittest.TestCase):
         with pytest.raises(ValueError):
             self.counter.labels('a').labels('b')
 
+    def test_remove_and_clear_on_child_metric_raises(self):
+        child = self.counter.labels('a')
+        with pytest.raises(ValueError):
+            child.remove('a')
+        with pytest.raises(ValueError):
+            child.remove_by_labels({'l': 'a'})
+        with pytest.raises(ValueError):
+            child.clear()
+
     def test_labels_coerced_to_string(self):
         self.counter.labels(None).inc()
         self.counter.labels(l=None).inc()
