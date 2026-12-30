@@ -281,6 +281,7 @@ def _parse_nh_sample(text, suffixes):
     nh_value_end = _next_unquoted_char(text, '}', nh_value_start)
     if nh_value_end == -1:
         raise ValueError
+    timestamp = _parse_nh_timestamp(text[nh_value_end + 1:])
     
     if has_metric_labels:
         labelstext = text[labels_start + 1:labels_end]
@@ -299,19 +300,29 @@ def _parse_nh_sample(text, suffixes):
             if not labels:
                 labels = None
              
-        nh_value = text[nh_value_start:]
+        nh_value = text[nh_value_start:nh_value_end + 1]
         nat_hist_value = _parse_nh_struct(nh_value)
-        return Sample(name, labels, None, None, None, nat_hist_value)
+        return Sample(name, labels, None, timestamp, None, nat_hist_value)
     # check if it's a native histogram
     else:
-        nh_value = text[nh_value_start:]
+        nh_value = text[nh_value_start:nh_value_end + 1]
         name_end = nh_value_start - 1
         name = text[:name_end]
         if name.endswith(suffixes):
             raise ValueError("the sample name of a native histogram should have no suffixes", name)
         # Not possible for UTF-8 name here, that would have been caught as having a labelset.
         nat_hist_value = _parse_nh_struct(nh_value)
-        return Sample(name, None, None, None, None, nat_hist_value)      
+        return Sample(name, None, None, timestamp, None, nat_hist_value)      
+
+
+def _parse_nh_timestamp(text):
+    """Parses the optional timestamp between a native histogram value and its exemplars."""
+    text = text.partition(' # ')[0]
+    if not text:
+        return None
+    if text[0] != ' ' or len(text) == 1:
+        raise ValueError(f"Invalid text after native histogram: {text!r}")
+    return _parse_timestamp(text[1:])
 
 
 def _parse_nh_struct(text):
