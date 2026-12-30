@@ -502,6 +502,9 @@ class Gauge(MetricWrapperBase):
 
         The function must return a float, and may be called from
         multiple threads. All other methods of the Gauge become NOOPs.
+
+        This method is unsupported in multiprocess mode because the
+        multiprocess collector reads values from files instead of calling f.
         """
 
         self._raise_if_not_observable()
