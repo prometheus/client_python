@@ -8,7 +8,7 @@ from prometheus_client.core import (
 )
 from prometheus_client.exposition import generate_latest
 from prometheus_client.openmetrics.exposition import ALLOWUTF8
-from prometheus_client.parser import text_string_to_metric_families
+from prometheus_client.parser import parse_labels, text_string_to_metric_families
 
 
 class TestParse(unittest.TestCase):
@@ -226,6 +226,19 @@ a{foo="bar",, } 1
 # HELP a help
 a{""="bar"} 1
 """
+        self.assertRaises(ValueError,
+                          lambda: list(text_string_to_metric_families(text)))
+
+    def test_empty_metric_name_in_labels(self):
+        # https://github.com/prometheus/client_python/issues/1332
+        self.assertRaises(ValueError, parse_labels, '"__name__"=""')
+        text = '{"__name__"=""} 1\n'
+        self.assertRaises(ValueError,
+                          lambda: list(text_string_to_metric_families(text)))
+
+    def test_invalid_metric_name_with_labels(self):
+        # https://github.com/prometheus/client_python/issues/1332
+        text = 'foo-bar{a="b"} 1\n'
         self.assertRaises(ValueError,
                           lambda: list(text_string_to_metric_families(text)))
 
