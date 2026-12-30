@@ -526,6 +526,36 @@ class TestHistogram(unittest.TestCase):
         self.assertEqual(1, self.registry.get_sample_value('h_count'))
         self.assertEqual(1, self.registry.get_sample_value('h_bucket', {'le': '+Inf'}))
 
+    def test_time_generator(self):
+        @self.histogram.time()
+        def generate(value):
+            yield value
+            return 42
+
+        with patch('prometheus_client.context_managers.default_timer', side_effect=[1, 4]):
+            items = generate(7)
+            self.assertEqual(0, self.registry.get_sample_value('h_count'))
+            self.assertEqual(7, next(items))
+            self.assertEqual(0, self.registry.get_sample_value('h_count'))
+            with self.assertRaises(StopIteration) as stopped:
+                next(items)
+
+        self.assertEqual(42, stopped.exception.value)
+        self.assertEqual(1, self.registry.get_sample_value('h_count'))
+        self.assertEqual(3, self.registry.get_sample_value('h_sum'))
+
+    def test_time_generator_close(self):
+        @self.histogram.time()
+        def generate():
+            yield 1
+            yield 2
+
+        items = generate()
+        next(items)
+        self.assertEqual(0, self.registry.get_sample_value('h_count'))
+        items.close()
+        self.assertEqual(1, self.registry.get_sample_value('h_count'))
+
     def test_function_decorator_multithread(self):
         self.assertEqual(0, self.registry.get_sample_value('h_count'))
         workers = 3
