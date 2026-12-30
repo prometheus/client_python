@@ -10,6 +10,7 @@ from prometheus_client.exposition import CONTENT_TYPE_PLAIN_0_0_4
 
 try:
     from starlette.applications import Starlette  # type: ignore[import]
+    import starlette.middleware.gzip  # type: ignore[import]
 
     HAVE_STARLETTE = True
 except ImportError:
@@ -118,9 +119,9 @@ class ASGITest(TestCase):
         # Headers
         num_of_headers = 2 if compressed else 1
         self.assertEqual(len(response_start['headers']), num_of_headers)
-        self.assertIn((b"Content-Type", CONTENT_TYPE_PLAIN_0_0_4.encode('utf8')), response_start['headers'])
+        self.assertIn((b"content-type", CONTENT_TYPE_PLAIN_0_0_4.encode('utf8')), response_start['headers'])
         if compressed:
-            self.assertIn((b"Content-Encoding", b"gzip"), response_start['headers'])
+            self.assertIn((b"content-encoding", b"gzip"), response_start['headers'])
         # Body
         if compressed:
             output = gzip.decompress(response_body['body']).decode('utf8')
@@ -192,7 +193,7 @@ class ASGITest(TestCase):
         self.seed_app(app)
         self.send_input({"type": "http.request", "body": b""})
 
-        content_type = self.get_response_header_value('Content-Type').split(";")[0]
+        content_type = self.get_response_header_value('content-type').split(";")[0]
         assert content_type == "application/openmetrics-text"
 
     def test_plaintext_encoding(self):
@@ -201,7 +202,7 @@ class ASGITest(TestCase):
         self.seed_app(app)
         self.send_input({"type": "http.request", "body": b""})
 
-        content_type = self.get_response_header_value('Content-Type').split(";")[0]
+        content_type = self.get_response_header_value('content-type').split(";")[0]
         assert content_type == "text/plain"
 
     def test_qs_parsing(self):
@@ -307,3 +308,14 @@ class ASGITest(TestCase):
         starlette_app.mount("/metrics", make_asgi_app(self.registry))
         outputs = self._run_starlette(starlette_app, "/metrics/")
         self.assert_outputs(outputs, "counter", "A counter", 2, compressed=False)
+
+    @skipUnless(HAVE_STARLETTE, "Don't have starlette installed.")
+    def test_starlette_gzip_middleware(self):
+        """Starlette should recognize the compressed response and skip a second gzip pass."""
+        self.increment_metrics("counter", "A counter", 2)
+        self.scope["headers"] = [(b"accept-encoding", b"gzip")]
+        starlette_app = Starlette()
+        starlette_app.add_middleware(starlette.middleware.gzip.GZipMiddleware, minimum_size=1)
+        starlette_app.mount("/metrics", make_asgi_app(self.registry))
+        outputs = self._run_starlette(starlette_app, "/metrics/")
+        self.assert_outputs(outputs, "counter", "A counter", 2, compressed=True)

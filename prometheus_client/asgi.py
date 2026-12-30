@@ -41,8 +41,8 @@ def make_asgi_app(registry: Collector = REGISTRY, disable_compression: bool = Fa
         # Bake output
         status, headers, output = _bake_output(registry, accept_header, accept_encoding_header, params, disable_compression)
         formatted_headers = []
-        for header in headers:
-            formatted_headers.append(tuple(x.encode('utf8') for x in header))
+        for name, value in headers:
+            formatted_headers.append((name.lower().encode('utf8'), value.encode('utf8')))
         # Return output
         payload = await receive()
         if payload.get("type") == "http.request":
