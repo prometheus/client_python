@@ -2,6 +2,7 @@ import os
 from threading import Lock
 from typing import Callable, List
 import warnings
+from weakref import WeakSet
 
 from .mmap_dict import mmap_key, MmapedDict
 
@@ -56,7 +57,8 @@ def MultiProcessValue(process_identifier=os.getpid):
     Using a different function than the default 'os.getpid' is at your own risk.
     """
     files = {}
-    values = []
+    # Only live metric values need to be reset after a fork.
+    values = WeakSet()
     pid = {'value': process_identifier()}
     # Use a single global lock when in multi-processing mode
     # as we presume this means there is no threading going on.
@@ -84,7 +86,7 @@ def MultiProcessValue(process_identifier=os.getpid):
             with lock:
                 self.__check_for_pid_change()
                 self.__reset()
-                values.append(self)
+                values.add(self)
 
         def __reset(self):
             typ, metric_name, name, labelnames, labelvalues, help_text, multiprocess_mode = self._params
