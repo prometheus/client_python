@@ -59,7 +59,9 @@ s.observe(1024)   # observe 1024 bytes
 
 Observe the duration in seconds of a block of code or function and add it to the
 summary. Every call accumulates — unlike `Gauge.time()`, which only keeps the
-most recent duration. Can be used as a decorator or context manager.
+most recent duration. Can be used as a decorator (also on `async def` functions) or context manager.
+
+Note: on an `async def` function, earlier releases measured only the creation of the coroutine. The awaited call is now measured, so existing series for async functions will rise to the real duration after upgrading.
 
 ```python
 @s.time()

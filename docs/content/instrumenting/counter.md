@@ -75,8 +75,10 @@ c.reset()
 ### `count_exceptions(exception=Exception)`
 
 Count exceptions raised in a block of code or function. Can be used as a
-decorator or context manager. Increments the counter each time an exception
+decorator (also on `async def` functions) or context manager. Increments the counter each time an exception
 of the given type is raised.
+
+Note: on an `async def` function, earlier releases did not count exceptions raised while the coroutine ran. They are now counted, so existing series for async functions may rise after upgrading.
 
 ```python
 @c.count_exceptions()
