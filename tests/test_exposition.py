@@ -796,6 +796,25 @@ class TestWsgiTLS(unittest.TestCase):
     def test_tls_disabled(self):
         self._assert_tls_connection(server_kwargs={}, use_server_tls=False)
 
+    def test_incomplete_tls_configuration_raises(self):
+        # A partial TLS configuration must not silently fall back to
+        # serving metrics over plain HTTP.
+        certfile = os.path.join(self.certs_dir, "server-cert.pem")
+        keyfile = os.path.join(self.certs_dir, "server-key.pem")
+        for server_kwargs in (
+            {"certfile": certfile},
+            {"keyfile": keyfile},
+            {"client_auth_required": True},
+            {"client_cafile": certfile},
+            {"client_capath": self.certs_dir},
+            {"tls_min_version": ssl.TLSVersion.TLSv1_2},
+            {"tls_max_version": ssl.TLSVersion.TLSv1_3},
+        ):
+            with self.subTest(server_kwargs=server_kwargs):
+                with self.assertRaises(ValueError):
+                    start_wsgi_server(
+                        port=0, addr="127.0.0.1", **server_kwargs)
+
     def test_tls_enabled(self):
         server_kwargs = {
             "certfile": os.path.join(self.certs_dir, "server-cert.pem"),

@@ -253,6 +253,17 @@ def start_wsgi_server(
         tls_max_version: Optional[ssl.TLSVersion] = None
 ) -> Tuple[WSGIServer, threading.Thread]:
     """Starts a WSGI server for prometheus metrics as a daemon thread."""
+    if (certfile is None) != (keyfile is None):
+        raise ValueError(
+            'certfile and keyfile must be provided together to enable HTTPS')
+    if certfile is None and (
+            client_cafile is not None
+            or client_capath is not None
+            or client_auth_required
+            or tls_min_version is not None
+            or tls_max_version is not None):
+        raise ValueError(
+            'TLS options require certfile and keyfile to enable HTTPS')
 
     class TmpServer(ThreadingWSGIServer):
         """Copy of ThreadingWSGIServer to update address_family locally"""
@@ -261,7 +272,7 @@ def start_wsgi_server(
     app = make_wsgi_app(registry)
     httpd = make_server(addr, port, app, TmpServer, handler_class=_SilentHandler)
     try:
-        if certfile and keyfile:
+        if certfile is not None and keyfile is not None:
             context = _get_ssl_ctx(
                 certfile,
                 keyfile,
