@@ -230,6 +230,10 @@ def decorate(func, caller):
     """
     decorate(func, caller) decorates a function using a caller.
     """
+    if isinstance(func, classmethod):
+        # Decorate the underlying function and let the descriptor bind cls at lookup.
+        return classmethod(decorate(func.__func__, caller))
+
     evaldict = dict(_call_=caller, _func_=func)
     fun = FunctionMaker.create(
         func, "return _call_(_func_, %(shortsignature)s)",

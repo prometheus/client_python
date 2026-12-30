@@ -334,6 +334,21 @@ class TestSummary(unittest.TestCase):
         """.observe() must fail if the Summary is not observable."""
         assert_not_observable(self.summary_with_labels.observe, 1)
 
+    def test_time_classmethod(self):
+        class Example:
+            @self.summary.time()
+            @classmethod
+            def identify(cls, value):
+                return cls, value
+
+        class Child(Example):
+            pass
+
+        self.assertEqual(0, self.registry.get_sample_value('s_count'))
+        self.assertEqual((Example, 1), Example.identify(1))
+        self.assertEqual((Child, 2), Child().identify(value=2))
+        self.assertEqual(2, self.registry.get_sample_value('s_count'))
+
     def test_function_decorator(self):
         self.assertEqual(0, self.registry.get_sample_value('s_count'))
 
