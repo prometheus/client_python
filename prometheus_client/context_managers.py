@@ -1,3 +1,4 @@
+from inspect import isgeneratorfunction
 from timeit import default_timer
 from types import TracebackType
 from typing import (
@@ -74,6 +75,14 @@ class Timer:
         self._metric = self._metric.labels(*args, **kw)
 
     def __call__(self, f: "F") -> "F":
+        if isgeneratorfunction(f):
+            def wrapped_generator(func, *args, **kwargs):
+                # Time from first iteration through exhaustion or close, including time between yields.
+                with self._new_timer():
+                    return (yield from func(*args, **kwargs))
+
+            return decorate(f, wrapped_generator)
+
         def wrapped(func, *args, **kwargs):
             # Obtaining new instance of timer every time
             # ensures thread safety and reentrancy.
