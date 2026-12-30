@@ -755,6 +755,18 @@ class TestWsgiTLS(unittest.TestCase):
             self.httpd.server_close()
             self.t.join()
 
+    def _client_context(self, request_tls_version, client_tls_kwargs):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.minimum_version = request_tls_version
+        ctx.maximum_version = request_tls_version
+        ctx.load_verify_locations(
+            os.path.join(self.certs_dir, "server-ca.pem")
+        )
+
+        if client_tls_kwargs is not None:
+            ctx.load_cert_chain(**client_tls_kwargs)
+        return ctx
+
     def _assert_tls_connection(
         self,
         server_kwargs,
@@ -767,16 +779,7 @@ class TestWsgiTLS(unittest.TestCase):
         port = self.httpd.server_address[1]
 
         if use_server_tls:
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.minimum_version = request_tls_version
-            ctx.maximum_version = request_tls_version
-            ctx.load_verify_locations(
-                os.path.join(self.certs_dir, "server-ca.pem")
-            )
-
-            if client_tls_kwargs is not None:
-                ctx.load_cert_chain(**client_tls_kwargs)
-            
+            ctx = self._client_context(request_tls_version, client_tls_kwargs)
             url = f"https://localhost:{port}/metrics"
         else:
             ctx = None
@@ -876,11 +879,14 @@ class TestWsgiTLS(unittest.TestCase):
             "certfile": os.path.join(self.certs_dir, "cert.pem"),
             "keyfile": os.path.join(self.certs_dir, "key.pem")
         }
-        self._assert_tls_connection(
-            server_kwargs,
-            client_tls_kwargs=client_tls_kwargs,
-            expect_exception=ssl.SSLError
-        )
+        self.httpd, self.t = start_wsgi_server(port=0, **server_kwargs)
+        port = self.httpd.server_address[1]
+        ctx = self._client_context(ssl.TLSVersion.TLSv1_3, client_tls_kwargs)
+
+        with socket.create_connection(("localhost", port), timeout=5) as sock:
+            with self.assertRaises(ssl.SSLError):
+                with ctx.wrap_socket(sock, server_hostname="localhost") as tls:
+                    tls.recv(1)
 
 
 @pytest.mark.parametrize("scenario", [
