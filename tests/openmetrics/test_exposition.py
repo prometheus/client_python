@@ -9,7 +9,8 @@ from prometheus_client import (
 )
 from prometheus_client.core import (
     BucketSpan, Exemplar, GaugeHistogramMetricFamily, GaugeMetricFamily,
-    HistogramMetricFamily, NativeHistogram, Timestamp, UnknownMetricFamily,
+    HistogramMetricFamily, NativeHistogram, SummaryMetricFamily, Timestamp,
+    UnknownMetricFamily,
 )
 from prometheus_client.openmetrics.exposition import (
     _generate_latest_2_0, ALLOWUTF8, DOTS, escape_label_name,
@@ -412,6 +413,143 @@ hh_created 123.456
 # EOF
 """, generate_latest(self.registry, version="2.0.0"))
 
+    def test_histogram_two_points_of_one_series(self) -> None:
+        # A custom collector can return two points of the same series in one
+        # scrape. The point which can be written out must keep its Sum and
+        # Count, even though the other point's Sum cannot be written out.
+        hfm = HistogramMetricFamily("latency", "seconds")
+        hfm.add_metric([], [("+Inf", 1)], 4, timestamp=10)
+        hfm.add_metric([], [("+Inf", 2)], float("nan"), timestamp=11)
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn("latency_sum 4.0 10", output)
+        self.assertIn("latency_count 1.0 10", output)
+        self.assertEqual(1, output.count("latency_sum"))
+        self.assertNotIn("latency_sum NaN", output)
+
+    def test_gauge_histogram_two_points_of_one_series(self) -> None:
+        # A negative bucket on one point must not allow a negative Gsum on
+        # another point of the same series which has no negative bound.
+        hfm = GaugeHistogramMetricFamily("gh", "A gauge histogram")
+        hfm.add_metric([], [("+Inf", 1)], -1, timestamp=10)
+        hfm.add_metric([], [("-1", 2), ("+Inf", 2)], -2, timestamp=11)
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn("gh_gsum -2", output)
+        self.assertEqual(1, output.count("gh_gsum"))
+
+    def test_histogram_two_points_with_nanosecond_timestamps(self) -> None:
+        # A Timestamp is not hashable, and two instants a nanosecond apart are
+        # not the same point.
+        hfm = HistogramMetricFamily("latency", "seconds")
+        hfm.add_metric([], [("+Inf", 1)], 4, timestamp=Timestamp(1700000000, 1))
+        hfm.add_metric([], [("+Inf", 2)], float("nan"), timestamp=Timestamp(1700000000, 2))
+        self.custom_collector(hfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn("latency_sum 4.0 1700000000.000000001", output)
+        self.assertEqual(1, output.count("latency_sum"))
+
+    def test_summary_with_a_label_named_le(self) -> None:
+        # The bucket label is only dropped for a bucket, so a summary which
+        # carries a label named "le" keeps it and its points stay apart.
+        sfm = SummaryMetricFamily("ss", "A summary", labels=["le"])
+        sfm.add_metric(["a"], 1, 2, timestamp=10)
+        sfm.add_metric(["b"], 1, float("nan"), timestamp=10)
+        self.custom_collector(sfm)
+        output = generate_latest(self.registry, version="1.0.0").decode()
+        self.assertIn('ss_sum{le="a"} 2.0 10', output)
+        self.assertEqual(1, output.count("ss_sum"))
+
+    def test_histogram_point_with_mixed_timestamp_types(self) -> None:
+        # A float and a Timestamp of the same instant are the same point, so a
+        # Count must not survive without the Sum it has to accompany. 10.1 also
+        # checks that the float is read as the decimal which is exported and
+        # not as its binary approximation.
+        for timestamp, other in ((10.0, Timestamp(10, 0)), (10.1, Timestamp(10, 100000000))):
+            with self.subTest(timestamp=timestamp):
+                self.registry = CollectorRegistry()
+                hfm = HistogramMetricFamily("latency", "seconds")
+                hfm.add_sample("latency_bucket", {"le": "+Inf"}, 1, timestamp)
+                hfm.add_sample("latency_count", {}, 1, timestamp)
+                hfm.add_sample("latency_sum", {}, float("nan"), other)
+                self.custom_collector(hfm)
+                output = generate_latest(self.registry, version="1.0.0").decode()
+                self.assertNotIn("latency_count", output)
+                self.assertNotIn("latency_sum", output)
+                list(text_string_to_metric_families(output))
+
+    def test_histogram_nan_sum(self) -> None:
+        s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)
+        s.observe(float('nan'))
+        # A Sum is counter-like in OpenMetrics 1.0, so a NaN Sum is not written
+        # out, and neither is the Count that only accompanies a Sum.
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 0.0
+hh_bucket{le="1.0"} 0.0
+hh_bucket{le="+Inf"} 1.0
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 0.0
+hh_bucket{le="1.0"} 0.0
+hh_bucket{le="+Inf"} 1.0
+hh_count 1.0
+hh_sum NaN
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="2.0.0"))
+
+    def test_histogram_negative_sum(self) -> None:
+        s = Histogram('hh', 'A histogram', buckets=[0, 1], registry=self.registry)
+        s.observe(-0.5)
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 1.0
+hh_bucket{le="1.0"} 1.0
+hh_bucket{le="+Inf"} 1.0
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+        self.assertEqual(b"""# HELP hh A histogram
+# TYPE hh histogram
+hh_bucket{le="0.0"} 1.0
+hh_bucket{le="1.0"} 1.0
+hh_bucket{le="+Inf"} 1.0
+hh_count 1.0
+hh_sum -0.5
+hh_created 123.456
+# EOF
+""", generate_latest(self.registry, version="2.0.0"))
+
+    def test_summary_nan_sum(self) -> None:
+        s = Summary('ss', 'A summary', registry=self.registry)
+        s.observe(float('nan'))
+        self.assertEqual(b"""# HELP ss A summary
+# TYPE ss summary
+ss_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+
+    def test_summary_negative_sum(self) -> None:
+        s = Summary('ss', 'A summary', registry=self.registry)
+        s.observe(-1)
+        self.assertEqual(b"""# HELP ss A summary
+# TYPE ss summary
+ss_created 123.456
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+
     def test_histogram_negative_buckets_one_labelset(self) -> None:
         hfm = HistogramMetricFamily("hh", "A histogram")
         hfm.add_sample("hh_bucket", {"l": "neg", "le": "-1.0"}, 0.0, None, None, None)
@@ -547,6 +685,28 @@ gh_gcount 5.0
 gh_gsum -7.0
 # EOF
 """, generate_latest(self.registry, version="1.0.0"))
+
+    def test_gaugehistogram_nan_gsum(self) -> None:
+        self.custom_collector(
+            GaugeHistogramMetricFamily('gh', 'help', buckets=[('+Inf', 5)], gsum_value=float('nan')))
+        self.assertEqual(b"""# HELP gh help
+# TYPE gh gaugehistogram
+gh_bucket{le="+Inf"} 5.0
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
+
+    def test_gaugehistogram_negative_gsum_without_negative_buckets(self) -> None:
+        self.custom_collector(
+            GaugeHistogramMetricFamily('gh', 'help', buckets=[('+Inf', 5)], gsum_value=-7))
+        self.assertEqual(b"""# HELP gh help
+# TYPE gh gaugehistogram
+gh_bucket{le="+Inf"} 5.0
+# EOF
+""", generate_latest(self.registry, version="1.0.0"))
+        # The OpenMetrics 1.0 parser accepts it.
+        list(text_string_to_metric_families(generate_latest(self.registry, version="1.0.0").decode()))
 
     def test_info(self) -> None:
         i = Info('ii', 'A info', ['a', 'b'], registry=self.registry)

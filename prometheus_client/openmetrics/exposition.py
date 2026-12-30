@@ -1,9 +1,12 @@
 #!/usr/bin/env python
 
+from fractions import Fraction
 from io import StringIO
+import math
 from sys import maxunicode
 from typing import Callable
 
+from ..samples import Timestamp
 from ..utils import floatToGoString, parse_version
 from ..validation import (
     _is_valid_legacy_labelname, _is_valid_legacy_metric_name,
@@ -74,6 +77,35 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
     return _generate_latest_1_0(registry, escaping, version)
 
 
+def _point_key(sample):
+    """Identify a point of a series by its labels and its timestamp.
+
+    The bucket label is left out of a bucket, so a point's Sum and its buckets
+    compare equal. It is only left out for a bucket, so a metric which carries
+    a label named "le" keeps it.
+    """
+    labels = sample.labels.items()
+    if sample.name.endswith('_bucket'):
+        labels = [(k, v) for k, v in labels if k != 'le']
+    return (frozenset(labels), _timestamp_key(sample.timestamp))
+
+
+def _timestamp_key(timestamp):
+    """Return a hashable form of a timestamp which keeps it exact.
+
+    A Timestamp is not hashable, and turning it into a float would collapse two
+    instants which differ only in their nanoseconds. A Fraction keeps the exact
+    value, and makes a float and a Timestamp of the same instant compare equal.
+    """
+    if timestamp is None:
+        return None
+    if isinstance(timestamp, Timestamp):
+        return Fraction(timestamp.sec * 10**9 + timestamp.nsec, 10**9)
+    # The exported value is the decimal text, so the key has to be that same
+    # decimal rather than the binary approximation of the float.
+    return Fraction(str(timestamp))
+
+
 def _generate_latest_1_0(registry, escaping, version):
     output = []
     for metric in registry.collect():
@@ -85,15 +117,34 @@ def _generate_latest_1_0(registry, escaping, version):
             if metric.unit:
                 output.append(f'# UNIT {escape_metric_name(mname, escaping)} {metric.unit}\n')
             # OpenMetrics 1.0 doesn't allow _sum on a histogram with negative
-            # buckets, and only allows _count when there's a _sum.
-            negative_bucket_labels = set()
-            if metric.type == 'histogram' and parse_version(version) < (2, 0, 0):
+            # buckets, and only allows _count when there's a _sum. A Sum is
+            # counter-like, so it must not be NaN or negative either, and a
+            # GaugeHistogram's Gsum must not be NaN, nor negative without a
+            # negative bucket bound to explain it. A MetricPoint whose Sum cannot
+            # be written out loses the Count that has to accompany it.
+            # The sets hold points, not just labels: a custom collector can
+            # return two points of the same series in one scrape, and the one
+            # which can be written out must not be dropped because the other
+            # cannot.
+            omitted_sum_points = set()
+            negative_bound_points = set()
+            if parse_version(version) < (2, 0, 0):
                 for s in metric.samples:
                     if s.name == mname + '_bucket' and _is_negative_bound(s.labels.get('le')):
-                        negative_bucket_labels.add(frozenset((k, v) for k, v in s.labels.items() if k != 'le'))
+                        negative_bound_points.add(_point_key(s))
+                for s in metric.samples:
+                    key = _point_key(s)
+                    if s.name == mname + '_sum' and (math.isnan(s.value) or s.value < 0):
+                        omitted_sum_points.add(key)
+                    elif s.name == mname + '_gsum' and (
+                            math.isnan(s.value) or (s.value < 0 and key not in negative_bound_points)):
+                        omitted_sum_points.add(key)
+                if metric.type == 'histogram':
+                    omitted_sum_points |= negative_bound_points
             for s in metric.samples:
-                if (negative_bucket_labels and s.name in (mname + '_sum', mname + '_count')
-                        and frozenset(s.labels.items()) in negative_bucket_labels):
+                if (omitted_sum_points
+                        and s.name in (mname + '_sum', mname + '_count', mname + '_gsum', mname + '_gcount')
+                        and _point_key(s) in omitted_sum_points):
                     continue
                 if escaping == ALLOWUTF8 and not _is_valid_legacy_metric_name(s.name):
                     labelstr = escape_metric_name(s.name, escaping)
