@@ -78,6 +78,8 @@ def _validate_labelname(l):
     
     This check uses the global legacy validation setting to determine the validation scheme.
     """
+    if not isinstance(l, str):
+        raise ValueError('label name must be a string: %r' % (l,))
     if not l:
         raise ValueError('label name cannot be empty')
     if get_legacy_validation():
@@ -118,6 +120,25 @@ def _validate_labelnames(cls, labelnames):
     if duplicates:
         raise ValueError(f'Duplicate label names: {duplicates!r}')
     return labelnames
+
+
+def _validate_info_labels(labels):
+    """Validate and normalize an info-style label dict.
+
+    Label names must be valid (in particular non-empty and not reserved),
+    values must not be None, and non-string values are converted to strings
+    as elsewhere in the client (for example label values in ``labels()``).
+    Returns a new dict, so later mutation of the caller's dict cannot
+    change the stored labels. Raises ValueError before anything is stored,
+    rather than leaving exposition to fail at scrape time.
+    """
+    normalized = {}
+    for name, value in labels.items():
+        _validate_labelname(name)
+        if value is None:
+            raise ValueError('Label value cannot be None')
+        normalized[name] = str(value)
+    return normalized
 
 
 def _validate_exemplar(exemplar):

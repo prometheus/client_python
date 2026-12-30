@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from .samples import Exemplar, NativeHistogram, Sample, Timestamp
-from .validation import _validate_metric_name
+from .validation import _validate_info_labels, _validate_metric_name
 
 METRIC_TYPES = (
     'counter', 'gauge', 'summary', 'histogram',
@@ -370,10 +370,13 @@ class InfoMetricFamily(Metric):
           labels: A list of label values
           value: A dict of labels
         """
+        if set(self._labelnames).intersection(value.keys()):
+            raise ValueError('Overlapping labels for Info metric, metric: {} child: {}'.format(
+                self._labelnames, value))
         label_values = tuple(str(l) for l in labels)
         self.samples.append(Sample(
             self.name + '_info',
-            dict(dict(zip(self._labelnames, label_values)), **{k: str(v) for k, v in value.items()}),
+            dict(dict(zip(self._labelnames, label_values)), **_validate_info_labels(value)),
             1,
             timestamp,
         ))
