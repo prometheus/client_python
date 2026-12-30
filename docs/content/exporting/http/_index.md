@@ -41,7 +41,8 @@ the private key in the key file must belong to the public key in the certificate
 
 When HTTPS is enabled, you can enable mutual TLS (mTLS) by setting `client_auth_required=True`
 (i.e. Prometheus is required to present a client certificate during TLS handshake) and the
-client certificate including its hostname is validated against the CA certificate chain.
+client certificate is validated against the CA certificate chain. The server does not
+automatically match a hostname in the client certificate.
 
 `client_cafile` can be used to specify a certificate file containing a CA certificate
 chain that is used to validate the client certificate. `client_capath` can be used to
