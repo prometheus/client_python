@@ -158,6 +158,15 @@ class TestCounter(unittest.TestCase):
                 'y123456': '7+15 characters',
             })
 
+    def test_invalid_exemplar_does_not_increment(self):
+        # The exemplar must be validated before the counter is incremented,
+        # so a rejected call leaves the value unchanged.
+        with self.assertRaisesRegex(ValueError, 'Reserved label metric name'):
+            self.counter.inc(5, exemplar={'__bad': 'x'})
+        self.assertEqual(0, self.registry.get_sample_value('c_total'))
+        self.counter.inc(5, exemplar={'trace_id': 'abc'})
+        self.assertEqual(5, self.registry.get_sample_value('c_total'))
+
 
 class TestDisableCreated(unittest.TestCase):
     def setUp(self):
@@ -582,6 +591,17 @@ class TestHistogram(unittest.TestCase):
                 'zyxwvutsrqponmlkjihgfedcba': '26+16 characters',
                 'y123456': '7+15 characters',
             })
+
+    def test_invalid_exemplar_does_not_observe(self):
+        # The exemplar must be validated before the observation is recorded,
+        # so a rejected call leaves count and sum unchanged.
+        with self.assertRaisesRegex(ValueError, 'Reserved label metric name'):
+            self.histogram.observe(0.5, exemplar={'__bad': 'x'})
+        self.assertEqual(0, self.registry.get_sample_value('h_count'))
+        self.assertEqual(0, self.registry.get_sample_value('h_sum'))
+        self.histogram.observe(0.5, exemplar={'trace_id': 'abc'})
+        self.assertEqual(1, self.registry.get_sample_value('h_count'))
+        self.assertEqual(0.5, self.registry.get_sample_value('h_sum'))
 
 
 class TestInfo(unittest.TestCase):
