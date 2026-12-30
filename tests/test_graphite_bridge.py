@@ -1,6 +1,7 @@
 import socketserver as SocketServer
 import threading
 import unittest
+from unittest.mock import MagicMock, patch
 
 from prometheus_client import CollectorRegistry, Gauge
 from prometheus_client.bridge.graphite import _RegularPush, GraphiteBridge
@@ -137,3 +138,22 @@ class TestRegularPush(unittest.TestCase):
 
         self.assertEqual(['pre', 'pre'], prefixes)
         self.assertIn('ValueError: collector failed', logs.output[0])
+
+
+class TestGraphiteBridgeSocketCleanup(unittest.TestCase):
+    def test_closes_socket_when_sendall_fails(self):
+        registry = CollectorRegistry()
+        Gauge('g', 'help', registry=registry).inc()
+        bridge = GraphiteBridge(('127.0.0.1', 2003), registry=registry, _timer=fake_timer)
+
+        sock = MagicMock()
+        sock.sendall.side_effect = BrokenPipeError('connection reset by peer')
+        sock.__enter__.return_value = sock
+        sock.__exit__.side_effect = lambda exc_type, exc, tb: (sock.close(), False)[1]
+
+        with patch('prometheus_client.bridge.graphite.socket.create_connection', return_value=sock):
+            with self.assertRaises(BrokenPipeError):
+                bridge.push()
+
+        sock.__exit__.assert_called_once()
+        sock.close.assert_called_once()

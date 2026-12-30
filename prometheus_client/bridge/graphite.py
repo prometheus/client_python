@@ -91,9 +91,8 @@ class GraphiteBridge:
                     labelstr = ''
                 output.append(f'{prefixstr}{_sanitize(s.name)}{labelstr} {float(s.value)} {now}\n')
 
-        conn = socket.create_connection(self._address, self._timeout)
-        conn.sendall(''.join(output).encode('ascii'))
-        conn.close()
+        with socket.create_connection(self._address, self._timeout) as conn:
+            conn.sendall(''.join(output).encode('ascii'))
 
     def start(self, interval: float = 60.0, prefix: str = '') -> None:
         t = _RegularPush(self, interval, prefix)
