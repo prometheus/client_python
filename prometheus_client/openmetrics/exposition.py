@@ -378,7 +378,7 @@ def _escape(s: str, escaping: str, valid_rune_fn: Callable[[str, int], bool]) ->
             elif valid_rune_fn(b, i):
                 escaped.write(b)
             else:
-                escaped.write('__')
+                escaped.write('_')
         return escaped.getvalue()
     elif escaping == VALUES:
         escaped = StringIO()
