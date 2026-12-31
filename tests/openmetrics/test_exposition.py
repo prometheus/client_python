@@ -100,6 +100,13 @@ utf8_cc_created 123.456
 # EOF
 """ == generate_latest(self.registry, UNDERSCORES)
 
+    def test_colliding_escaped_label_names(self) -> None:
+        c = Counter('cc', 'A counter', registry=self.registry, labelnames=['a.b', 'a_b'])
+        c.labels(**{'a.b': '1', 'a_b': '2'}).inc()
+        with self.assertRaisesRegex(ValueError, "both escape to 'a_b'"):
+            generate_latest(self.registry, UNDERSCORES)
+        self.assertIn(b'cc_total{"a.b"="1",a_b="2"}', generate_latest(self.registry, ALLOWUTF8))
+
     def test_metric_name_with_colon_consistent_across_metadata_and_samples(self) -> None:
         # Regression test for
         # https://github.com/prometheus/client_python/issues/1177

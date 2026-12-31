@@ -298,6 +298,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
     """
 
     def sample_line(samples, metric_name, metric_type):
+        openmetrics._validate_escaped_label_names(samples.labels, escaping)
         if samples.labels:
             labelstr = '{0}'.format(','.join(
                 # Label values always support UTF-8
