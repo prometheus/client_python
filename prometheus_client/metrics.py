@@ -303,6 +303,7 @@ class Counter(MetricWrapperBase):
     """A Counter tracks counts of events or running totals.
 
     Example use cases for Counters:
+
     - Number of requests processed
     - Number of items that were inserted into a queue
     - Total amount of data that a system has processed
@@ -310,32 +311,29 @@ class Counter(MetricWrapperBase):
     Counters can only go up (and be reset when the process restarts). If your use case can go down,
     you should use a Gauge instead.
 
-    An example for a Counter:
+    Examples:
+        >>> from prometheus_client import Counter
+        >>> c = Counter('my_failures_total', 'Description of counter')
+        >>> c.inc()     # Increment by 1
+        >>> c.inc(1.6)  # Increment by given value
 
-        from prometheus_client import Counter
+        Count exceptions with a decorator or a context manager.
 
-        c = Counter('my_failures_total', 'Description of counter')
-        c.inc()     # Increment by 1
-        c.inc(1.6)  # Increment by given value
+        >>> @c.count_exceptions()
+        ... def f():
+        ...     pass
 
-    There are utilities to count exceptions raised:
+        >>> with c.count_exceptions():
+        ...     pass
 
-        @c.count_exceptions()
-        def f():
-            pass
+        Count only one type of exception.
 
-        with c.count_exceptions():
-            pass
+        >>> with c.count_exceptions(ValueError):
+        ...     pass
 
-        # Count only one type of exception
-        with c.count_exceptions(ValueError):
-            pass
-            
-    You can also reset the counter to zero in case your logical "process" restarts
-    without restarting the actual python process.
+        Reset the counter if a logical process restarts within the same Python process.
 
-       c.reset()
-
+        >>> c.reset()
     """
     _type = 'counter'
 
@@ -383,39 +381,41 @@ class Counter(MetricWrapperBase):
 class Gauge(MetricWrapperBase):
     """Gauge metric, to report instantaneous values.
 
-     Examples of Gauges include:
-        - Inprogress requests
-        - Number of items in a queue
-        - Free memory
-        - Total memory
-        - Temperature
+    Examples of Gauges include:
 
-     Gauges can go both up and down.
+    - Requests in progress
+    - Number of items in a queue
+    - Free memory
+    - Total memory
+    - Temperature
 
-        from prometheus_client import Gauge
+    Gauges can go both up and down.
 
-        g = Gauge('my_inprogress_requests', 'Description of gauge')
-        g.inc()      # Increment by 1
-        g.dec(10)    # Decrement by given value
-        g.set(4.2)   # Set to a given value
+    Examples:
+        >>> from prometheus_client import Gauge
+        >>> g = Gauge('my_inprogress_requests', 'Description of gauge')
+        >>> g.inc()      # Increment by 1
+        >>> g.dec(10)    # Decrement by given value
+        >>> g.set(4.2)   # Set to a given value
 
-     There are utilities for common use cases:
+        Set the gauge to the current Unix time.
 
-        g.set_to_current_time()   # Set to current unixtime
+        >>> g.set_to_current_time()
 
-        # Increment when entered, decrement when exited.
-        @g.track_inprogress()
-        def f():
-            pass
+        Increment when entered, decrement when exited.
 
-        with g.track_inprogress():
-            pass
+        >>> @g.track_inprogress()
+        ... def f():
+        ...     pass
 
-     A Gauge can also take its value from a callback:
+        >>> with g.track_inprogress():
+        ...     pass
 
-        d = Gauge('data_objects', 'Number of objects')
-        my_dict = {}
-        d.set_function(lambda: len(my_dict))
+        A Gauge can also take its value from a callback.
+
+        >>> d = Gauge('data_objects', 'Number of objects')
+        >>> my_dict = {}
+        >>> d.set_function(lambda: len(my_dict))
     """
     _type = 'gauge'
     _MULTIPROC_MODES = frozenset(('all', 'liveall', 'min', 'livemin', 'max', 'livemax', 'sum', 'livesum', 'mostrecent', 'livemostrecent'))
@@ -519,31 +519,26 @@ class Summary(MetricWrapperBase):
     """A Summary tracks the size and number of events.
 
     Example use cases for Summaries:
+
     - Response latency
     - Request size
 
-    Example for a Summary:
+    Examples:
+        >>> from prometheus_client import Summary
+        >>> s = Summary('request_size_bytes', 'Request size (bytes)')
+        >>> s.observe(512)  # Observe 512 (bytes)
 
-        from prometheus_client import Summary
+        Time a function with a decorator.
 
-        s = Summary('request_size_bytes', 'Request size (bytes)')
-        s.observe(512)  # Observe 512 (bytes)
+        >>> REQUEST_TIME = Summary('response_latency_seconds', 'Response latency (seconds)')
+        >>> @REQUEST_TIME.time()
+        ... def create_response(request):
+        ...     pass
 
-    Example for a Summary using time:
+        Time a block with the same metric.
 
-        from prometheus_client import Summary
-
-        REQUEST_TIME = Summary('response_latency_seconds', 'Response latency (seconds)')
-
-        @REQUEST_TIME.time()
-        def create_response(request):
-          '''A dummy function'''
-          time.sleep(1)
-
-    Example for using the same Summary object as a context manager:
-
-        with REQUEST_TIME.time():
-            pass  # Logic to be timed
+        >>> with REQUEST_TIME.time():
+        ...     pass  # Logic to be timed
     """
     _type = 'summary'
     _reserved_labelnames = ['quantile']
@@ -591,31 +586,26 @@ class Histogram(MetricWrapperBase):
     You can use Histograms for aggregatable calculation of quantiles.
 
     Example use cases:
+
     - Response latency
     - Request size
 
-    Example for a Histogram:
+    Examples:
+        >>> from prometheus_client import Histogram
+        >>> h = Histogram('response_size_bytes', 'Response size (bytes)')
+        >>> h.observe(512)  # Observe 512 (bytes)
 
-        from prometheus_client import Histogram
+        Time a function with a decorator.
 
-        h = Histogram('request_size_bytes', 'Request size (bytes)')
-        h.observe(512)  # Observe 512 (bytes)
+        >>> REQUEST_TIME = Histogram('request_duration_seconds', 'Request duration (seconds)')
+        >>> @REQUEST_TIME.time()
+        ... def create_response(request):
+        ...     pass
 
-    Example for a Histogram using time:
+        Time a block with the same metric.
 
-        from prometheus_client import Histogram
-
-        REQUEST_TIME = Histogram('response_latency_seconds', 'Response latency (seconds)')
-
-        @REQUEST_TIME.time()
-        def create_response(request):
-          '''A dummy function'''
-          time.sleep(1)
-
-    Example of using the same Histogram object as a context manager:
-
-        with REQUEST_TIME.time():
-            pass  # Logic to be timed
+        >>> with REQUEST_TIME.time():
+        ...     pass  # Logic to be timed
 
     The default buckets are intended to cover a typical web/rpc request from milliseconds to seconds.
     They can be overridden by passing `buckets` keyword argument to `Histogram`.
@@ -724,18 +714,18 @@ class Histogram(MetricWrapperBase):
 class Info(MetricWrapperBase):
     """Info metric, key-value pairs.
 
-     Examples of Info include:
-        - Build information
-        - Version information
-        - Potential target metadata
+    Examples of Info include:
 
-     Example usage:
-        from prometheus_client import Info
+    - Build information
+    - Version information
+    - Potential target metadata
 
-        i = Info('my_build', 'Description of info')
-        i.info({'version': '1.2.3', 'buildhost': 'foo@bar'})
+    Examples:
+        >>> from prometheus_client import Info
+        >>> i = Info('my_build', 'Description of info')
+        >>> i.info({'version': '1.2.3', 'buildhost': 'builder'})
 
-     Info metrics do not work in multiprocess mode.
+    Info metrics do not work in multiprocess mode.
     """
     _type = 'info'
 
@@ -763,16 +753,15 @@ class Info(MetricWrapperBase):
 class Enum(MetricWrapperBase):
     """Enum metric, which of a set of states is true.
 
-     Example usage:
-        from prometheus_client import Enum
+    Examples:
+        >>> from prometheus_client import Enum
+        >>> e = Enum('task_state', 'Description of enum',
+        ...          states=['starting', 'running', 'stopped'])
+        >>> e.state('running')
 
-        e = Enum('task_state', 'Description of enum',
-          states=['starting', 'running', 'stopped'])
-        e.state('running')
-
-     The first listed state will be the default.
-     The full metric name, including namespace and subsystem, is reserved as a label name.
-     Enum metrics do not work in multiprocess mode.
+    The first listed state will be the default.
+    The full metric name, including namespace and subsystem, is reserved as a label name.
+    Enum metrics do not work in multiprocess mode.
     """
     _type = 'stateset'
 
