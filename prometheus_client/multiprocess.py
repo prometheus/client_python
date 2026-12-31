@@ -53,14 +53,7 @@ class MultiProcessCollector:
     def _read_metrics(files):
         metrics = {}
         key_cache = {}
-
-        def _parse_key(key):
-            val = key_cache.get(key)
-            if not val:
-                metric_name, name, labels, help_text = json.loads(key)
-                labels_key = tuple(sorted(labels.items()))
-                val = key_cache[key] = (metric_name, name, labels, labels_key, help_text)
-            return val
+        totals = defaultdict(float)
 
         for f in files:
             parts = os.path.basename(f).split('_')
@@ -75,20 +68,26 @@ class MultiProcessCollector:
                     continue
                 raise
             for key, value, timestamp, _ in file_values:
-                metric_name, name, labels, labels_key, help_text = _parse_key(key)
-
-                metric = metrics.get(metric_name)
-                if metric is None:
-                    metric = Metric(metric_name, help_text, typ)
-                    metrics[metric_name] = metric
+                series = key_cache.get(key)
+                if series is None:
+                    metric_name, name, labels, help_text = json.loads(key)
+                    if metric_name not in metrics:
+                        metrics[metric_name] = Metric(metric_name, help_text, typ)
+                    series = key_cache[key] = (metric_name, name, tuple(sorted(labels.items())))
 
                 if typ == 'gauge':
+                    metric_name, name, labels_key = series
+                    metric = metrics[metric_name]
                     pid = parts[2][:-3]
                     metric._multiprocess_mode = parts[1]
                     metric.add_sample(name, labels_key + (('pid', pid),), value, timestamp)
                 else:
-                    # The duplicates and labels are fixed in the next for.
-                    metric.add_sample(name, labels_key, value)
+                    # Sum matching series as we read them instead of keeping a
+                    # Sample for every worker until the end of the scrape.
+                    totals[series] += value
+
+        for (metric_name, name, labels_key), value in totals.items():
+            metrics[metric_name].add_sample(name, labels_key, value)
         return metrics
 
     @staticmethod
