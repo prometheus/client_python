@@ -29,7 +29,7 @@ CollectorRegistry(auto_describe=False, target_info=None, support_collectors_with
 |-----------|------|---------|-------------|
 | `auto_describe` | `bool` | `False` | If `True`, calls `collect()` on a collector at registration time if the collector does not implement `describe()`. Used to detect duplicate metric names. The default `REGISTRY` is created with `auto_describe=True`. |
 | `target_info` | `Dict[str, str]` | `None` | Key-value labels to attach as a `target_info` metric. Equivalent to calling `set_target_info` after construction. |
-| `support_collectors_without_names` | `bool` | `False` | If `True`, allows registering collectors that produce no named metrics (i.e. whose `describe()` returns an empty list). |
+| `support_collectors_without_names` | `bool` | `False` | If `True`, restricted scrapes also call `collect()` on collectors whose metric names were unknown at registration time. These collectors can register and serve unfiltered scrapes with either setting. |
 
 ## Methods
 
