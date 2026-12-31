@@ -14,8 +14,10 @@ This comes with a number of limitations:
   - all instantiated metrics are collected
   - Registering metrics to a registry later used by a `MultiProcessCollector`
     may cause duplicate metrics to be exported
-  - Filtering on metrics works if and only if the constructor was called with
-    `support_collectors_without_names=True` and it but might be inefficient.
+  - To filter multiprocess metrics by name, use
+    `CollectorRegistry(support_collectors_without_names=True)` when registering
+    `MultiProcessCollector`. The collector reads all metrics before the registry
+    filters the samples, so a filtered scrape can still be expensive.
 - Custom collectors do not work (e.g. cpu and memory metrics)
 - Gauges cannot use `set_function`
 - Info and Enum metrics do not work
