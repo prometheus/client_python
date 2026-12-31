@@ -299,11 +299,10 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
 
     def sample_line(samples, metric_name, metric_type):
         if samples.labels:
-            labelstr = '{0}'.format(','.join(
+            labelstr = ','.join([
                 # Label values always support UTF-8
-                ['{}="{}"'.format(
-                    openmetrics.escape_label_name(k, escaping), openmetrics._escape(v, openmetrics.ALLOWUTF8, False))
-                    for k, v in sorted(samples.labels.items())]))
+                f'{openmetrics.escape_label_name(k, escaping)}="{openmetrics._escape(v, openmetrics.ALLOWUTF8, False)}"'
+                for k, v in sorted(samples.labels.items())])
         else:
             labelstr = ''
         timestamp = ''
@@ -343,16 +342,16 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
                 openmetrics.escape_metric_name(mname, escaping), metric.documentation.replace('\\', r'\\').replace('\n', r'\n')))
             output.append(f'# TYPE {openmetrics.escape_metric_name(mname, escaping)} {mtype}\n')
 
+            # OpenMetrics specific samples, put in a gauge at the end.
+            om_suffixes = {metric.name + suffix: suffix for suffix in ('_created', '_gsum', '_gcount')}
             om_samples: Dict[str, List[str]] = {}
             for s in metric.samples:
                 # The text format has no native histograms, as in OpenMetrics 1.0.
                 if s.native_histogram:
                     continue
-                for suffix in ['_created', '_gsum', '_gcount']:
-                    if s.name == metric.name + suffix:
-                        # OpenMetrics specific sample, put in a gauge at the end.
-                        om_samples.setdefault(suffix, []).append(sample_line(s, s.name, 'gauge'))
-                        break
+                suffix = om_suffixes.get(s.name)
+                if suffix:
+                    om_samples.setdefault(suffix, []).append(sample_line(s, s.name, 'gauge'))
                 else:
                     output.append(sample_line(s, mname, mtype))
         except Exception as exception:
