@@ -40,6 +40,7 @@ def _compose_exemplar_string(metric, sample, exemplar, escaping=UNDERSCORES):
     """Constructs an exemplar string."""
     if not _is_valid_exemplar_metric(metric, sample):
         raise ValueError(f"Metric {metric.name} has exemplars, but is not a histogram bucket or counter")
+    _validate_escaped_label_names(exemplar.labels, escaping)
     labels = '{{{0}}}'.format(','.join(
         ['{}="{}"'.format(
             escape_label_name(k, escaping), v.replace('\\', r'\\').replace('\n', r'\n').replace('"', r'\"'))
@@ -103,6 +104,7 @@ def _generate_latest_1_0(registry, escaping, version):
                     labelstr = ''
 
                 if s.labels:
+                    _validate_escaped_label_names(s.labels, escaping)
                     items = sorted(s.labels.items())
                     # Label values always support UTF-8
                     labelstr += ','.join(
@@ -259,6 +261,7 @@ def _format_sample_2_0(family_name, sample, escaping):
 
 def _format_name_and_labels_2_0(name, labels, escaping):
     """Formats ``name{labels}``, or ``{"name",labels}`` when the name has to be quoted."""
+    _validate_escaped_label_names(labels, escaping)
     escaped_name = escape_metric_name(name, escaping)
     items = [
         '{}="{}"'.format(escape_label_name(k, escaping), _escape(v, ALLOWUTF8, _is_legacy_labelname_rune))
@@ -352,6 +355,23 @@ def escape_label_name(s: str, escaping: str = UNDERSCORES) -> str:
             return s
         return _escape(s, escaping, _is_legacy_labelname_rune)
     return s
+
+
+def _validate_escaped_label_names(labels, escaping: str = UNDERSCORES) -> None:
+    """Reject label names that collide after escaping.
+
+    Distinct UTF-8 label names such as ``a.b`` and ``a_b`` both become
+    ``a_b`` under the underscores scheme, which would emit a sample with a
+    duplicate label name that parsers reject.
+    """
+    seen = {}
+    for name in labels:
+        escaped = escape_label_name(name, escaping)
+        if escaped in seen:
+            raise ValueError(
+                f'Label names {seen[escaped]!r} and {name!r} both escape to {escaped!r}'
+            )
+        seen[escaped] = name
 
 
 def _escape(s: str, escaping: str, valid_rune_fn: Callable[[str, int], bool]) -> str:

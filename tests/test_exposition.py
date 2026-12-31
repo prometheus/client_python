@@ -104,6 +104,14 @@ utf8_cc_total 1.0
 utf8_cc_created 123.456
 """ == generate_latest(self.registry, openmetrics.UNDERSCORES)
 
+    def test_colliding_escaped_label_names(self):
+        c = Counter('cc', 'A counter', registry=self.registry, labelnames=['a.b', 'a_b'])
+        c.labels(**{'a.b': '1', 'a_b': '2'}).inc()
+        with self.assertRaisesRegex(ValueError, "both escape to 'a_b'"):
+            generate_latest(self.registry, openmetrics.UNDERSCORES)
+        # The names stay distinct when UTF-8 names are allowed.
+        self.assertIn(b'cc_total{"a.b"="1",a_b="2"}', generate_latest(self.registry, openmetrics.ALLOWUTF8))
+
     def test_counter_name_unit_append(self):
         c = Counter('requests', 'Request counter', unit="total", registry=self.registry)
         c.inc()
