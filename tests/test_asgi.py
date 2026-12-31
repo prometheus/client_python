@@ -185,6 +185,28 @@ class ASGITest(TestCase):
         outputs = self.get_all_output()
         self.assert_outputs(outputs, metric_name, help_text, increments, compressed=False)
 
+    def test_http_methods_and_resources_match_wsgi_app(self):
+        app = make_asgi_app(self.registry)
+        for method, path, expected_status, expected_headers, expected_body in [
+            ("OPTIONS", "/metrics", 200, [(b"Allow", b"OPTIONS,GET")], b""),
+            ("POST", "/metrics", 405, [(b"Allow", b"OPTIONS,GET")],
+             b"# HTTP 405 Method Not Allowed: POST; use OPTIONS or GET\n"),
+            ("GET", "/favicon.ico", 200, [], b""),
+        ]:
+            with self.subTest(method=method, path=path):
+                self.scope["method"] = method
+                self.scope["path"] = path
+                self.seed_app(app)
+                self.send_default_request()
+                outputs = self.get_all_output()
+                response_start = outputs[0]
+                response_body = outputs[1]
+                self.assertEqual(response_start["status"], expected_status)
+                self.assertEqual(response_start["headers"], expected_headers)
+                self.assertEqual(response_body["body"], expected_body)
+                self.loop.run_until_complete(self.communicator.wait())
+                self.communicator = None
+
     def test_openmetrics_encoding(self):
         """Response content type is application/openmetrics-text when appropriate Accept header is in request"""
         app = make_asgi_app(self.registry)
