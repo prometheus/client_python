@@ -21,8 +21,12 @@ This comes with a number of limitations:
 - Info and Enum metrics do not work
 - The pushgateway cannot be used
 - Gauges cannot use the `pid` label
-- Exemplars are not supported
 - Remove and Clear of labels are currently not supported in multiprocess mode.
+
+Exemplars are supported for counters and histograms. They are kept in
+`*.exemplars` files next to the per-process metric files, and when several
+processes recorded an exemplar for the same series, the most recent one is
+exposed. These files need to be wiped together with the rest of the directory.
 
 There's several steps to getting this working:
 
