@@ -1,4 +1,6 @@
+from contextlib import closing
 import gzip
+from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 import socket
@@ -547,6 +549,26 @@ class TestPushGateway(unittest.TestCase):
 @pytest.fixture
 def registry():
     return core.CollectorRegistry()
+
+
+def test_metrics_handler_repeated_headers(registry):
+    handler = MetricsHandler.factory(registry)
+    with HTTPServer(('127.0.0.1', 0), handler) as server:
+        server.timeout = 5
+        with closing(HTTPConnection('127.0.0.1', server.server_port, timeout=5)) as conn:
+            conn.putrequest('GET', '/metrics', skip_accept_encoding=True)
+            conn.putheader('Accept', 'application/json')
+            conn.putheader('Accept', 'application/openmetrics-text')
+            conn.putheader('Accept-Encoding', 'br')
+            conn.putheader('Accept-Encoding', 'gzip')
+            conn.endheaders()
+            server.handle_request()
+
+            with conn.getresponse() as response:
+                assert response.status == 200
+                assert response.getheader('Content-Type') == openmetrics.CONTENT_TYPE_LATEST
+                assert response.getheader('Content-Encoding') == 'gzip'
+                assert gzip.decompress(response.read()) == b'# EOF\n'
 
 
 class Collector:
