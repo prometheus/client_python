@@ -100,7 +100,7 @@ def MultiProcessValue(process_identifier=os.getpid):
                 files[file_prefix] = MmapedDict(filename)
             self._file = files[file_prefix]
             self._key = mmap_key(metric_name, name, labelnames, labelvalues, help_text)
-            self._value, self._timestamp = self._file.read_value(self._key)
+            self._file.read_value(self._key)  # Ensure the series exists before its first update.
 
         def __check_for_pid_change(self):
             actual_pid = process_identifier()
@@ -116,16 +116,13 @@ def MultiProcessValue(process_identifier=os.getpid):
         def inc(self, amount):
             with lock:
                 self.__check_for_pid_change()
-                self._value += amount
-                self._timestamp = 0.0
-                self._file.write_value(self._key, self._value, self._timestamp)
+                # Multiple handles in this worker can update the same mmap entry.
+                self._file.inc_value(self._key, amount)
 
         def set(self, value, timestamp=None):
             with lock:
                 self.__check_for_pid_change()
-                self._value = value
-                self._timestamp = timestamp or 0.0
-                self._file.write_value(self._key, self._value, self._timestamp)
+                self._file.write_value(self._key, value, timestamp or 0.0)
 
         def set_exemplar(self, exemplar):
             # TODO: Implement exemplars for multiprocess mode.
@@ -134,7 +131,7 @@ def MultiProcessValue(process_identifier=os.getpid):
         def get(self):
             with lock:
                 self.__check_for_pid_change()
-                return self._value
+                return self._file.read_value(self._key)[0]
 
         def get_exemplar(self):
             # TODO: Implement exemplars for multiprocess mode.
