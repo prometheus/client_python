@@ -111,6 +111,21 @@ class TestMultiProcess(unittest.TestCase):
         self.assertEqual(5, first._value.get())
         self.assertEqual(5, self.registry.get_sample_value('g'))
 
+    def test_overlapping_inprogress_handles_after_exception(self):
+        for mode in ('sum', 'livesum'):
+            with self.subTest(mode=mode):
+                name = 'active_' + mode
+                first = Gauge(name, 'help', multiprocess_mode=mode, registry=None)
+                second = Gauge(name, 'help', multiprocess_mode=mode, registry=None)
+                with first.track_inprogress():
+                    with self.assertRaises(RuntimeError):
+                        with second.track_inprogress():
+                            during_overlap = self.registry.get_sample_value(name)
+                            raise RuntimeError('inner request failed')
+                    self.assertEqual(1, self.registry.get_sample_value(name))
+                    self.assertEqual(2, during_overlap)
+                self.assertEqual(0, self.registry.get_sample_value(name))
+
     def test_histogram_handles_share_buckets_across_forks(self):
         pid = 1
         values.ValueClass = MultiProcessValue(lambda: pid)
