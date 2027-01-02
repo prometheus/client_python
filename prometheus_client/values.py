@@ -2,10 +2,23 @@ import os
 from threading import Lock
 from typing import Callable, List
 import warnings
+from weakref import WeakSet
 
 from .mmap_dict import mmap_key, MmapedDict
 
 _multi_process_cleanups: List[Callable[[], None]] = []
+_multi_process_lock_resets: WeakSet[Callable[[], None]] = WeakSet()
+
+
+def _reset_locks_after_fork():
+    # A thread that held the lock in the parent no longer exists in the child.
+    # Leave PID detection and reopening the mmap files to the first operation.
+    for reset in _multi_process_lock_resets:
+        reset()
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_locks_after_fork)
 
 
 def close_all_multiprocess_files():
@@ -74,6 +87,11 @@ def MultiProcessValue(process_identifier=os.getpid):
         """A float protected by a mutex backed by a per-process mmaped file."""
 
         _multiprocess = True
+
+        @staticmethod
+        def _reset_lock():
+            nonlocal lock
+            lock = Lock()
 
         def __init__(self, typ, metric_name, name, labelnames, labelvalues, help_text, multiprocess_mode='', **kwargs):
             self._params = typ, metric_name, name, labelnames, labelvalues, help_text, multiprocess_mode
@@ -148,6 +166,8 @@ def MultiProcessValue(process_identifier=os.getpid):
                 files.clear()
                 values.clear()
 
+    # Register once per factory without keeping discarded value classes alive.
+    _multi_process_lock_resets.add(MmapedValue._reset_lock)
     return MmapedValue
 
 

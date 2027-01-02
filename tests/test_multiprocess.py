@@ -1,9 +1,11 @@
 import glob
 import math
+import multiprocessing
 import os
 import shutil
 import struct
 import tempfile
+from threading import Lock
 import unittest
 from unittest import mock
 import warnings
@@ -279,6 +281,31 @@ class TestMultiProcess(unittest.TestCase):
         c1 = Counter('c', 'help', registry=None, namespace='ns', subsystem='ss')
         c1.inc(1)
         self.assertEqual(1, self.registry.get_sample_value('ns_ss_c_total'))
+
+    @unittest.skipUnless(hasattr(os, 'register_at_fork'), 'requires fork')
+    def test_child_can_increment_with_inherited_locked_mutex(self):
+        # Hold the real worker lock across fork without starting another thread.
+        lock = Lock()
+        with mock.patch.object(values, 'Lock', return_value=lock):
+            values.ValueClass = MultiProcessValue()
+        counter = Counter('c', 'help', registry=None)
+        counter.inc(2)
+
+        child = multiprocessing.get_context('fork').Process(target=counter.inc)
+        with lock:
+            child.start()
+        try:
+            child.join(5)
+            self.assertEqual(0, child.exitcode, 'child did not finish its first increment')
+        finally:
+            if child.is_alive():
+                child.kill()
+                child.join()
+            child.close()
+
+        counter.inc(3)
+        self.assertEqual(5, counter._value.get())
+        self.assertEqual(6, self.registry.get_sample_value('c_total'))
 
     def test_counter_across_forks(self):
         pid = 0
