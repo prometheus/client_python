@@ -1,4 +1,5 @@
 import os
+import sys
 from typing import Callable, Iterable, Optional, Union
 
 from .metrics_core import CounterMetricFamily, GaugeMetricFamily, Metric
@@ -11,6 +12,20 @@ try:
 except ImportError:
     # Not Unix
     _PAGESIZE = 4096
+
+
+def _count_open_fds(path: str) -> int:
+    # Since Linux 6.2, procfs reports the count without opening a directory
+    # descriptor of our own. Custom proc roots may have ordinary directory sizes.
+    if sys.platform == 'linux' and path == '/proc/self/fd':
+        try:
+            count = os.stat(path).st_size
+        except OSError:
+            pass
+        else:
+            if count > 0:  # Older kernels report zero.
+                return count
+    return len(os.listdir(path))
 
 
 class ProcessCollector(Collector):
@@ -94,7 +109,7 @@ class ProcessCollector(Collector):
         try:
             open_fds = GaugeMetricFamily(self._prefix + 'open_fds',
                                          'Number of open file descriptors.',
-                                         len(os.listdir(os.path.join(pid, 'fd'))))
+                                         _count_open_fds(os.path.join(pid, 'fd')))
             result.append(open_fds)
         except OSError:
             pass
