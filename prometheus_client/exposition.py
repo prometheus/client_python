@@ -3,6 +3,7 @@ from contextlib import closing
 from functools import partial
 import gzip
 from http.server import BaseHTTPRequestHandler
+from io import BytesIO
 import os
 import socket
 from socketserver import ThreadingMixIn
@@ -319,7 +320,7 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
             maybe_comma = ','
         return f'{{{openmetrics.escape_metric_name(samples.name, escaping)}{maybe_comma}{labelstr}}} {floatToGoString(samples.value)}{timestamp}\n'
 
-    output = []
+    output = BytesIO()
     for metric in registry.collect():
         try:
             mname = metric.name
@@ -339,9 +340,9 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
             elif mtype == 'unknown':
                 mtype = 'untyped'
 
-            output.append('# HELP {} {}\n'.format(
-                openmetrics.escape_metric_name(mname, escaping), metric.documentation.replace('\\', r'\\').replace('\n', r'\n')))
-            output.append(f'# TYPE {openmetrics.escape_metric_name(mname, escaping)} {mtype}\n')
+            output.write('# HELP {} {}\n'.format(
+                openmetrics.escape_metric_name(mname, escaping), metric.documentation.replace('\\', r'\\').replace('\n', r'\n')).encode('utf-8'))
+            output.write(f'# TYPE {openmetrics.escape_metric_name(mname, escaping)} {mtype}\n'.encode('utf-8'))
 
             om_samples: Dict[str, List[str]] = {}
             for s in metric.samples:
@@ -354,17 +355,18 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
                         om_samples.setdefault(suffix, []).append(sample_line(s, s.name, 'gauge'))
                         break
                 else:
-                    output.append(sample_line(s, mname, mtype))
+                    output.write(sample_line(s, mname, mtype).encode('utf-8'))
         except Exception as exception:
             exception.args = (exception.args or ('',)) + (metric,)
             raise
 
         for suffix, lines in sorted(om_samples.items()):
-            output.append('# HELP {} {}\n'.format(openmetrics.escape_metric_name(metric.name + suffix, escaping),
-                                                  metric.documentation.replace('\\', r'\\').replace('\n', r'\n')))
-            output.append(f'# TYPE {openmetrics.escape_metric_name(metric.name + suffix, escaping)} gauge\n')
-            output.extend(lines)
-    return ''.join(output).encode('utf-8')
+            output.write('# HELP {} {}\n'.format(openmetrics.escape_metric_name(metric.name + suffix, escaping),
+                                                 metric.documentation.replace('\\', r'\\').replace('\n', r'\n')).encode('utf-8'))
+            output.write(f'# TYPE {openmetrics.escape_metric_name(metric.name + suffix, escaping)} gauge\n'.encode('utf-8'))
+            for line in lines:
+                output.write(line.encode('utf-8'))
+    return output.getvalue()
 
 
 def choose_encoder(accept_header: str) -> Tuple[Callable[[Collector], bytes], str]:

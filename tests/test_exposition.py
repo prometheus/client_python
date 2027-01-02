@@ -54,6 +54,36 @@ cc_total 1.0
 cc_created 123.456
 """, generate_latest(self.registry, openmetrics.ALLOWUTF8))
 
+    def test_utf8_sample_order_across_families(self):
+        counter = Counter('jobs', 'Tasks', ['queue'], registry=self.registry)
+        counter.labels('west').inc()
+        counter.labels('東京').inc()
+        Gauge('active', 'Workers', registry=self.registry).set(2)
+
+        self.assertEqual(generate_latest(self.registry), """# HELP jobs_total Tasks
+# TYPE jobs_total counter
+jobs_total{queue="west"} 1.0
+jobs_total{queue="東京"} 1.0
+# HELP jobs_created Tasks
+# TYPE jobs_created gauge
+jobs_created{queue="west"} 123.456
+jobs_created{queue="東京"} 123.456
+# HELP active Workers
+# TYPE active gauge
+active 2.0
+""".encode('utf-8'))
+        self.assertEqual(openmetrics.generate_latest(self.registry), """# HELP jobs Tasks
+# TYPE jobs counter
+jobs_total{queue="west"} 1.0
+jobs_created{queue="west"} 123.456
+jobs_total{queue="東京"} 1.0
+jobs_created{queue="東京"} 123.456
+# HELP active Workers
+# TYPE active gauge
+active 2.0
+# EOF
+""".encode('utf-8'))
+
     def test_counter_utf8(self):
         c = Counter('utf8.cc', 'A counter', registry=self.registry)
         c.inc()

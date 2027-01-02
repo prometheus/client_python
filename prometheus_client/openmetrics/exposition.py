@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-from io import StringIO
+from io import BytesIO, StringIO
 from sys import maxunicode
 from typing import Callable
 
@@ -75,15 +75,15 @@ def generate_latest(registry, escaping=UNDERSCORES, version="1.0.0"):
 
 
 def _generate_latest_1_0(registry, escaping, version):
-    output = []
+    output = BytesIO()
     for metric in registry.collect():
         try:
             mname = metric.name
-            output.append('# HELP {} {}\n'.format(
-                escape_metric_name(mname, escaping), _escape(metric.documentation, ALLOWUTF8, _is_legacy_labelname_rune)))
-            output.append(f'# TYPE {escape_metric_name(mname, escaping)} {metric.type}\n')
+            output.write('# HELP {} {}\n'.format(
+                escape_metric_name(mname, escaping), _escape(metric.documentation, ALLOWUTF8, _is_legacy_labelname_rune)).encode('utf-8'))
+            output.write(f'# TYPE {escape_metric_name(mname, escaping)} {metric.type}\n'.encode('utf-8'))
             if metric.unit:
-                output.append(f'# UNIT {escape_metric_name(mname, escaping)} {metric.unit}\n')
+                output.write(f'# UNIT {escape_metric_name(mname, escaping)} {metric.unit}\n'.encode('utf-8'))
             # OpenMetrics 1.0 doesn't allow _sum on a histogram with negative
             # buckets, and only allows _count when there's a _sum.
             negative_bucket_labels = set()
@@ -176,26 +176,26 @@ def _generate_latest_1_0(registry, escaping, version):
                 elif s.value is not None:
                     value = floatToGoString(s.value)
                 if (escaping != ALLOWUTF8) or _is_valid_legacy_metric_name(s.name):
-                    output.append('{}{} {}{}{}\n'.format(
+                    output.write('{}{} {}{}{}\n'.format(
                         _escape_sample_name(s.name, mname, metric.type, escaping),
                         labelstr,
                         value,
                         timestamp,
                         exemplarstr
-                    ))
+                    ).encode('utf-8'))
                 else:
-                    output.append('{} {}{}{}\n'.format(
+                    output.write('{} {}{}{}\n'.format(
                         labelstr,
                         value,
                         timestamp,
                         exemplarstr
-                    ))
+                    ).encode('utf-8'))
         except Exception as exception:
             exception.args = (exception.args or ('',)) + (metric,)
             raise
 
-    output.append('# EOF\n')
-    return ''.join(output).encode('utf-8')
+    output.write(b'# EOF\n')
+    return output.getvalue()
 
 
 # OpenMetrics 2.0 requires the family name to equal the sample name, while
@@ -215,17 +215,17 @@ def _generate_latest_2_0(registry, escaping):
         'info': _format_simple_samples_2_0,
         'stateset': _format_stateset_2_0,
     }
-    output = []
+    output = BytesIO()
     for metric in registry.collect():
         try:
             family_name = metric.name + _FAMILY_NAME_SUFFIXES_2_0.get(metric.type, '')
-            output.append(_format_metadata_2_0(metric, family_name, escaping))
-            output.append(formatters[metric.type](metric, family_name, escaping))
+            output.write(_format_metadata_2_0(metric, family_name, escaping).encode('utf-8'))
+            output.write(formatters[metric.type](metric, family_name, escaping).encode('utf-8'))
         except Exception as exception:
             exception.args = (exception.args or ('',)) + (metric,)
             raise
-    output.append('# EOF\n')
-    return ''.join(output).encode('utf-8')
+    output.write(b'# EOF\n')
+    return output.getvalue()
 
 
 def _format_metadata_2_0(metric, family_name, escaping):
