@@ -22,6 +22,7 @@ from wsgiref.simple_server import make_server, WSGIRequestHandler, WSGIServer
 
 from .openmetrics import exposition as openmetrics
 from .registry import Collector, REGISTRY
+from .samples import Timestamp
 from .utils import floatToGoString, parse_version
 
 try:
@@ -309,7 +310,13 @@ def generate_latest(registry: Collector = REGISTRY, escaping: str = openmetrics.
         timestamp = ''
         if samples.timestamp is not None:
             # Convert to milliseconds.
-            timestamp = f' {int(float(samples.timestamp) * 1000):d}'
+            if isinstance(samples.timestamp, Timestamp):
+                timestamp_ns = samples.timestamp.sec * 1_000_000_000 + samples.timestamp.nsec
+                timestamp_ms = (timestamp_ns // 1_000_000 if timestamp_ns >= 0
+                                else -((-timestamp_ns) // 1_000_000))
+            else:
+                timestamp_ms = int(float(samples.timestamp) * 1000)
+            timestamp = f' {timestamp_ms:d}'
         if escaping != openmetrics.ALLOWUTF8 or openmetrics._is_valid_legacy_metric_name(samples.name):
             if labelstr:
                 labelstr = '{{{0}}}'.format(labelstr)
