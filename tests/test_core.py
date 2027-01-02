@@ -436,6 +436,16 @@ class TestHistogram(unittest.TestCase):
         self.assertEqual(repr(self.histogram), "prometheus_client.metrics.Histogram(h)")
         self.assertEqual(repr(self.labels), "prometheus_client.metrics.Histogram(hl)")
 
+    def test_labelled_samples_have_independent_labels(self):
+        self.labels.labels('a').observe(1)
+        metric, = self.labels.collect()
+        samples = {s.name: s for s in metric.samples}
+        bucket = samples['hl_bucket']
+        self.assertEqual({'l': 'a', 'le': '+Inf'}, bucket.labels)
+        samples['hl_count'].labels['l'] = 'changed'
+        self.assertEqual({'l': 'a'}, samples['hl_sum'].labels)
+        self.assertEqual({'l': 'a', 'le': '+Inf'}, bucket.labels)
+
     def test_histogram(self):
         self.assertEqual(0, self.registry.get_sample_value('h_bucket', {'le': '1.0'}))
         self.assertEqual(0, self.registry.get_sample_value('h_bucket', {'le': '2.5'}))
