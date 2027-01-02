@@ -133,6 +133,12 @@ class MmapedDict:
         pos = self._positions[key]
         return _unpack_two_doubles(self._m, pos)
 
+    def inc_value(self, key, amount):
+        """Increment an initialized entry. Caller must hold the multiprocess lock."""
+        pos = self._positions[key]
+        value, _ = _unpack_two_doubles(self._m, pos)
+        _pack_two_doubles(self._m, pos, value + amount, 0.0)
+
     def write_value(self, key, value, timestamp):
         if key not in self._positions:
             self._init_value(key)

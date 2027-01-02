@@ -89,6 +89,56 @@ class TestMultiProcess(unittest.TestCase):
         c2.inc(2)
         self.assertEqual(3, self.registry.get_sample_value('c_total'))
 
+    def test_counter_handles_share_updates_and_resets(self):
+        first = Counter('c', 'help', registry=None)
+        second = Counter('c', 'help', registry=None)
+        first.inc(2)
+        second.inc(3)
+        first.inc(5)
+        self.assertEqual(10, self.registry.get_sample_value('c_total'))
+        self.assertEqual(10, second._value.get())
+
+        second.reset()
+        self.assertEqual(0, first._value.get())
+        first.inc()
+        self.assertEqual(1, self.registry.get_sample_value('c_total'))
+
+    def test_gauge_handles_share_updates(self):
+        first = Gauge('g', 'help', multiprocess_mode='sum', registry=None)
+        second = Gauge('g', 'help', multiprocess_mode='sum', registry=None)
+        first.set(7)
+        second.dec(2)
+        self.assertEqual(5, first._value.get())
+        self.assertEqual(5, self.registry.get_sample_value('g'))
+
+    def test_overlapping_inprogress_handles_after_exception(self):
+        for mode in ('sum', 'livesum'):
+            with self.subTest(mode=mode):
+                name = 'active_' + mode
+                first = Gauge(name, 'help', multiprocess_mode=mode, registry=None)
+                second = Gauge(name, 'help', multiprocess_mode=mode, registry=None)
+                with first.track_inprogress():
+                    with self.assertRaises(RuntimeError):
+                        with second.track_inprogress():
+                            during_overlap = self.registry.get_sample_value(name)
+                            raise RuntimeError('inner request failed')
+                    self.assertEqual(1, self.registry.get_sample_value(name))
+                    self.assertEqual(2, during_overlap)
+                self.assertEqual(0, self.registry.get_sample_value(name))
+
+    def test_histogram_handles_share_buckets_across_forks(self):
+        pid = 1
+        values.ValueClass = MultiProcessValue(lambda: pid)
+        first = Histogram('h', 'help', registry=None)
+        second = Histogram('h', 'help', registry=None)
+        first.observe(1)
+        pid = 2
+        first.observe(2)
+        second.observe(2)
+        self.assertEqual(3, self.registry.get_sample_value('h_count'))
+        self.assertEqual(5, self.registry.get_sample_value('h_sum'))
+        self.assertEqual(3, self.registry.get_sample_value('h_bucket', {'le': '2.5'}))
+
     def test_summary_adds(self):
         s1 = Summary('s', 'help', registry=None)
         values.ValueClass = MultiProcessValue(lambda: 456)
