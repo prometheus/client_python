@@ -1,6 +1,8 @@
 import os
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from prometheus_client import CollectorRegistry, ProcessCollector
 
@@ -68,6 +70,32 @@ class TestProcessCollector(unittest.TestCase):
 
             self.assertEqual(0.0, registry.get_sample_value('process_open_fds'))
             self.assertEqual(None, registry.get_sample_value('process_max_fds'))
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux procfs')
+    def test_open_fds_at_descriptor_limit(self):
+        collector = ProcessCollector(registry=self.registry)
+        collector._btime = 1
+        with mock.patch('prometheus_client.process_collector.os') as proc_os:
+            proc_os.path = os.path
+            proc_os.stat.return_value.st_size = 64
+            proc_os.listdir.side_effect = OSError('Too many open files')
+
+            self.assertEqual(64, self.registry.get_sample_value('process_open_fds'))
+            proc_os.stat.assert_called_once_with('/proc/self/fd')
+            proc_os.listdir.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux procfs')
+    def test_open_fds_falls_back_to_listing(self):
+        collector = ProcessCollector(registry=self.registry)
+        collector._btime = 1
+        with mock.patch('prometheus_client.process_collector.os') as proc_os:
+            proc_os.path = os.path
+            proc_os.listdir.return_value = ['0', '2']
+            proc_os.stat.return_value.st_size = 0
+            self.assertEqual(2, self.registry.get_sample_value('process_open_fds'))
+
+            proc_os.stat.side_effect = OSError()
+            self.assertEqual(2, self.registry.get_sample_value('process_open_fds'))
 
     def test_open_fds_without_limits(self):
         with tempfile.TemporaryDirectory() as proc:
